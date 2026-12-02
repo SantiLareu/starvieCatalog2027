@@ -1723,8 +1723,12 @@ button { -webkit-tap-highlight-color: transparent; }
 .cart-line-info small { color: #777a80; font-size: 0.72rem; }
 .cart-line-price { color: #44464a; font-size: 0.82rem; }
 .cart-line-controls { display: flex; align-items: center; gap: 12px; }
+.cart-line-controls:has(> .cart-line-subtotal:not(.cart-line-subtotal--distributor)) {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
 .cart-line-controls .qty-selector button { width: 34px; height: 38px; }
-.cart-line-subtotal { margin-left: auto; font-weight: 750; }
+.cart-line-subtotal { margin-left: auto; font-weight: 750; white-space: nowrap; }
 .cart-line-remove { border: 0; background: none; color: #b3261e; font-size: 0.8rem; cursor: pointer; padding: 6px 2px; }
 .cart-notices {
   margin: 12px 20px 0;
@@ -1753,6 +1757,45 @@ button { -webkit-tap-highlight-color: transparent; }
 .cart-footer { padding: 16px 20px 22px; border-top: 1px solid #d9dade; }
 .cart-total { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 12px; }
 .cart-total strong { font-size: 1.5rem; letter-spacing: -0.02em; }
+.cart-total--subtotal {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.cart-total--subtotal > span { flex: 1 1 0; }
+.cart-total--subtotal > strong {
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+/* "Unidades en total": rótulo y valor con jerarquía propia.
+   No reutiliza la nota genérica compartida (.future-note): la unidad es un
+   dato de primer nivel —un escalón por debajo del total— y por eso tiene
+   rótulo, valor y bloque propios. Selectores locales: ninguna otra regla
+   compartida se toca. */
+.cart-units {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border: 1px solid #dcdfe3;
+  border-radius: 12px;
+  background: #fff;
+}
+.cart-units__label {
+  color: #5f6268;
+  font-size: 0.78rem;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+.cart-units__value {
+  color: #18191b;
+  font-size: 1.25rem;
+  font-weight: 780;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
 .cart-clear {
   width: 100%;
   height: 42px;
@@ -1781,7 +1824,10 @@ button { -webkit-tap-highlight-color: transparent; }
   overflow-x: hidden;
 }
 .checkout-summary, .checkout-form, .checkout-success { padding: 28px; display: grid; gap: 12px; align-content: start; }
-.checkout-summary { border-right: 1px solid rgba(255,255,255,0.09); }
+.checkout-summary {
+  grid-template-columns: minmax(0, 1fr);
+  border-right: 1px solid rgba(255,255,255,0.09);
+}
 .checkout-summary h2, .checkout-success h2 { margin: 0; font-size: 1.35rem; letter-spacing: -0.01em; color: #f3f0e9; }
 .checkout-subtitle {
   margin: 0;
@@ -1812,6 +1858,43 @@ button { -webkit-tap-highlight-color: transparent; }
   color: #f3f0e9;
 }
 .checkout-total strong { font-size: 1.5rem; letter-spacing: -0.01em; }
+.checkout-total--subtotal {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.checkout-total--subtotal > span { flex: 1 1 0; }
+.checkout-total--subtotal > strong {
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+/* "Unidades en total": rótulo y valor con jerarquía propia (mismo criterio
+   que el carrito, sobre la superficie oscura del checkout). Selector local:
+   no altera la nota genérica compartida ni otros bloques. */
+.checkout-units {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+}
+.checkout-units__label {
+  color: #c3c5ca;
+  font-size: 0.78rem;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+.checkout-units__value {
+  color: #f3f0e9;
+  font-size: 1.25rem;
+  font-weight: 780;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
 .checkout-form .order-button { min-height: 48px; }
 .checkout-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .checkout-field { display: grid; gap: 6px; align-content: start; }

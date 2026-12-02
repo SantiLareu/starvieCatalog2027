@@ -611,3 +611,196 @@ describe("DistributorAvailabilityBridge · reconciliación de disponibilidad al 
     expect(reconcileAvailability).toHaveBeenCalledTimes(1);
   });
 });
+
+/* ══════════════════════════════════════════════════════════════════
+ * El precio de LISTA del canal distribuidor lo autoriza el servidor.
+ *
+ * El precio del catálogo (cliente) es el precio PÚBLICO: no está
+ * autorizado para el canal distribuidor. Sólo la cotización vigente del
+ * servidor, para esa línea y esa cantidad, puede mostrarse como importe.
+ * ══════════════════════════════════════════════════════════════════ */
+describe("CartDrawer · el precio de lista del distribuidor lo autoriza el servidor", () => {
+  const serverQuote = {
+    status: "ready",
+    discountPercent: 20,
+    line: {
+      productId: raptor.id,
+      qty: 2,
+      listUnitPrice: 372000,
+      netUnitPrice: 297600,
+      netSubtotal: 595200,
+    },
+  } satisfies DistributorQuoteState;
+
+  function mockTwoUnits() {
+    mockCommerce({
+      presented: [
+        {
+          line: { productId: raptor.id, qty: 2 },
+          product: { ...raptor, precio: 345 },
+          subtotal: 690,
+        },
+      ],
+      units: 2,
+      total: 690,
+    });
+  }
+
+  it("el precio de lista y su total salen de la cotización, no del catálogo del cliente", () => {
+    mockTwoUnits();
+    mockDistributor(true, serverQuote);
+    render(<CartDrawer />);
+    const drawer = screen.getByRole("dialog", { name: "Pedido" });
+    const line = document.querySelector(".cart-line") as HTMLElement;
+    expect(line).toHaveTextContent("Precio lista $ 372.000,00 c/u");
+    /* El precio del catálogo (cliente) no se presenta como importe. */
+    expect(line).not.toHaveTextContent("345,00");
+    expect(drawer).toHaveTextContent("Total lista");
+    expect(drawer).toHaveTextContent("$ 744.000,00");
+    expect(drawer).not.toHaveTextContent("690,00");
+  });
+
+  it("mientras la cotización está pendiente no muestra ningún precio de lista", () => {
+    mockTwoUnits();
+    mockDistributor(true, { status: "loading" });
+    render(<CartDrawer />);
+    const drawer = screen.getByRole("dialog", { name: "Pedido" });
+    const line = document.querySelector(".cart-line") as HTMLElement;
+    expect(line).not.toHaveTextContent("Precio lista");
+    expect(line).not.toHaveTextContent("345,00");
+    expect(drawer).not.toHaveTextContent("Total lista");
+  });
+
+  it("muestra la cantidad total de unidades en el canal distribuidor", () => {
+    mockCommerce({
+      presented: [
+        {
+          line: { productId: raptor.id, qty: 5 },
+          product: { ...raptor, precio: 372000 },
+          subtotal: 1860000,
+        },
+      ],
+      units: 5,
+      total: 1860000,
+    });
+    mockDistributor(true, {
+      status: "ready",
+      discountPercent: 20,
+      line: {
+        productId: raptor.id,
+        qty: 5,
+        listUnitPrice: 372000,
+        netUnitPrice: 297600,
+        netSubtotal: 1488000,
+      },
+    });
+    render(<CartDrawer />);
+    const drawer = screen.getByRole("dialog", { name: "Pedido" });
+    expect(drawer).toHaveTextContent("Unidades en total: 5");
+  });
+});
+
+/* ══════════════════════════════════════════════════════════════════
+ * Estados de precio del canal DISTRIBUIDOR (mismas reglas que el canal
+ * público): el subtotal muestra SÓLO los importes NETOS que el servidor ya
+ * autorizó para esa línea y esa cantidad. Nunca se cae al precio de lista
+ * del servidor ni al precio del catálogo (cliente), y la línea hermana sin
+ * precio sigue contando para las unidades.
+ * ══════════════════════════════════════════════════════════════════ */
+describe("CartDrawer · estados de precio del canal distribuidor", () => {
+  const quotedLine = {
+    status: "ready",
+    discountPercent: 20,
+    line: {
+      productId: raptor.id,
+      qty: 2,
+      listUnitPrice: 372000,
+      netUnitPrice: 297600,
+      netSubtotal: 595200,
+    },
+  } satisfies DistributorQuoteState;
+
+  /** Una línea cotizada por el servidor y otra sin precio (sin cotización). */
+  function mockMixed() {
+    mockCommerce({
+      presented: [
+        {
+          line: { productId: raptor.id, qty: 2 },
+          product: { ...raptor, precio: 372000 },
+          subtotal: 744000,
+        },
+        {
+          line: { productId: "sin-precio", qty: 3 },
+          product: { ...raptor, id: "sin-precio", nombre: "Sin Precio", precio: null },
+          subtotal: null,
+        },
+      ],
+      units: 5,
+      total: null,
+    });
+  }
+
+  it("con una línea autorizada y otra sin precio muestra el subtotal sólo con el importe autorizado", () => {
+    mockMixed();
+    mockDistributor(true, quotedLine);
+    render(<CartDrawer />);
+    const drawer = screen.getByRole("dialog", { name: "Pedido" });
+    const subtotal = document.querySelector(".cart-total--subtotal") as HTMLElement;
+    expect(subtotal).toHaveTextContent("Subtotal con precios disponibles");
+    /* 2 × 297.600 = 595.200 (el neto que autorizó el servidor). */
+    expect(subtotal).toHaveTextContent("$ 595.200,00");
+    /* Nunca el precio de lista del servidor (744.000) ni el del catálogo. */
+    expect(subtotal).not.toHaveTextContent("744.000");
+    expect(drawer).not.toHaveTextContent("744.000");
+    expect(drawer).toHaveTextContent("No es el total definitivo");
+    /* La línea sin precio sigue contando para las unidades. */
+    expect(drawer).toHaveTextContent("Unidades en total: 5");
+    /* El detalle por línea se conserva. */
+    expect(drawer).toHaveTextContent("Distribuidor $ 297.600,00 c/u");
+  });
+
+  it("sin ninguna línea autorizada indica que el importe está pendiente y conserva el estado de cotización", () => {
+    mockCommerce({
+      presented: [
+        {
+          line: { productId: raptor.id, qty: 2 },
+          product: { ...raptor, precio: 372000 },
+          subtotal: 744000,
+        },
+      ],
+      units: 2,
+      total: 744000,
+    });
+    mockDistributor(true, { status: "loading" });
+    render(<CartDrawer />);
+    const drawer = screen.getByRole("dialog", { name: "Pedido" });
+    expect(drawer).toHaveTextContent("Importe pendiente de confirmación");
+    /* Pendiente de confirmación no es un importe: no hay ningún $ nuevo. */
+    expect(document.querySelector(".cart-total--subtotal")).toBeNull();
+    /* El estado de cotización sigue visible (distinción existente). */
+    expect(drawer).toHaveTextContent("Consultando");
+    expect(drawer).toHaveTextContent("Unidades en total: 2");
+  });
+
+  it("con todas las líneas autorizadas conserva el total distribuidor completo", () => {
+    mockCommerce({
+      presented: [
+        {
+          line: { productId: raptor.id, qty: 2 },
+          product: { ...raptor, precio: 372000 },
+          subtotal: 744000,
+        },
+      ],
+      units: 2,
+      total: 744000,
+    });
+    mockDistributor(true, quotedLine);
+    render(<CartDrawer />);
+    const drawer = screen.getByRole("dialog", { name: "Pedido" });
+    expect(drawer).toHaveTextContent("Total distribuidor");
+    expect(drawer).toHaveTextContent("$ 595.200,00");
+    expect(drawer).not.toHaveTextContent("Subtotal con precios disponibles");
+    expect(drawer).not.toHaveTextContent("Importe pendiente de confirmación");
+    expect(document.querySelector(".cart-total--subtotal")).toBeNull();
+  });
+});

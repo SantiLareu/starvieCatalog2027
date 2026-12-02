@@ -637,3 +637,137 @@ describe("CheckoutModal distribuidor · errores definitivos no exigen conciliaci
     expect(localStorage.getItem(first.key)).toBe(original);
   });
 });
+
+/* ══════════════════════════════════════════════════════════════════
+ * El importe de LISTA del checkout distribuidor lo autoriza el servidor
+ * (misma regla que el carrito) + la cantidad total de unidades.
+ * ══════════════════════════════════════════════════════════════════ */
+describe("CheckoutModal distribuidor · importes y unidades", () => {
+  function renderDistributor(overrides: Record<string, unknown> = {}) {
+    return render(
+      <CheckoutModal
+        open
+        onClose={vi.fn()}
+        presented={presented}
+        total={1000}
+        clearCart={vi.fn()}
+        distributorMode
+        distributorSessionFingerprint={SESSION_PROOF}
+        distributorDiscountPercent={20}
+        distributorDiscountConfirmed
+        distributorTotal={800}
+        distributorNetByProduct={{ "raptor+": 800 }}
+        submitFn={vi.fn(async () => ({ kind: "completed" as const, orderId: "o1" }))}
+        {...overrides}
+      />,
+    );
+  }
+
+  it("el total de lista y el importe por línea los autoriza el servidor", () => {
+    renderDistributor({
+      distributorListTotal: 744000,
+      distributorListByProduct: { "raptor+": 744000 },
+    });
+    const summary = document.querySelector(".checkout-summary") as HTMLElement;
+    expect(summary).toHaveTextContent("Total lista");
+    expect(summary).toHaveTextContent("744.000,00 $");
+    /* El total del catálogo (cliente) no se presenta como importe. */
+    expect(summary).not.toHaveTextContent("1.000,00 $");
+  });
+
+  it("sin importes de lista del servidor no muestra ningún precio de lista del cliente", () => {
+    renderDistributor();
+    const summary = document.querySelector(".checkout-summary") as HTMLElement;
+    expect(summary).not.toHaveTextContent("Total lista");
+    expect(summary).not.toHaveTextContent("1.000,00 $");
+    expect(summary).not.toHaveTextContent("Lista");
+    /* El importe autorizado por el servidor sí se conserva. */
+    expect(summary).toHaveTextContent("Distribuidor 800,00 $");
+  });
+
+  it("muestra la cantidad total de unidades del pedido", () => {
+    renderDistributor();
+    const summary = document.querySelector(".checkout-summary") as HTMLElement;
+    expect(summary).toHaveTextContent("Unidades en total: 2");
+  });
+});
+
+/* ══════════════════════════════════════════════════════════════════
+ * Estados de precio del checkout DISTRIBUIDOR: el subtotal muestra SÓLO
+ * los importes NETOS autorizados por el servidor para esa línea y esa
+ * cantidad; nunca el precio de lista ni el del catálogo (cliente).
+ * ══════════════════════════════════════════════════════════════════ */
+describe("CheckoutModal distribuidor · estados de precio", () => {
+  const otro: CommerceProduct = { ...product, id: "otro", nombre: "Otro", precio: null };
+
+  /** Una línea autorizada por el servidor y otra sin precio (sin netos). */
+  const mixedPresented: PresentedLine[] = [
+    { line: { productId: "raptor+", qty: 2 }, product, subtotal: 1000 },
+    { line: { productId: "otro", qty: 3 }, product: otro, subtotal: null },
+  ];
+
+  function renderDealer(overrides: Record<string, unknown> = {}) {
+    return render(
+      <CheckoutModal
+        open
+        onClose={vi.fn()}
+        presented={mixedPresented}
+        total={null}
+        clearCart={vi.fn()}
+        distributorMode
+        distributorSessionFingerprint={SESSION_PROOF}
+        distributorDiscountPercent={20}
+        distributorDiscountConfirmed
+        distributorTotal={null}
+        distributorNetByProduct={{ "raptor+": 800 }}
+        distributorListTotal={null}
+        distributorListByProduct={{ "raptor+": null }}
+        submitFn={vi.fn(async () => ({ kind: "completed" as const, orderId: "o1" }))}
+        {...overrides}
+      />,
+    );
+  }
+
+  it("con una línea autorizada y otra sin precio muestra el subtotal sólo con el importe autorizado", () => {
+    renderDealer();
+    const summary = document.querySelector(".checkout-summary") as HTMLElement;
+    const subtotal = document.querySelector(".checkout-total--subtotal") as HTMLElement;
+    expect(subtotal).toHaveTextContent("Subtotal con precios disponibles");
+    expect(subtotal).toHaveTextContent("800,00 $");
+    /* Nunca el precio del catálogo (1.000,00) ni el de lista. */
+    expect(subtotal).not.toHaveTextContent("1.000,00 $");
+    expect(summary).not.toHaveTextContent("1.000,00 $");
+    expect(summary).toHaveTextContent("No es el total definitivo");
+    /* La línea sin precio sigue contando para las unidades. */
+    expect(summary).toHaveTextContent("Unidades en total: 5");
+    /* El detalle por línea se conserva. */
+    expect(summary).toHaveTextContent("Distribuidor 800,00 $");
+  });
+
+  it("sin ninguna línea autorizada indica que el importe está pendiente y conserva el estado del canal", () => {
+    renderDealer({ distributorNetByProduct: { "raptor+": null } });
+    const summary = document.querySelector(".checkout-summary") as HTMLElement;
+    expect(summary).toHaveTextContent("Importe pendiente de confirmación");
+    expect(document.querySelector(".checkout-total--subtotal")).toBeNull();
+    /* El estado del canal sigue visible: total a confirmar + la nota. */
+    expect(summary).toHaveTextContent("Total distribuidor");
+    expect(summary).toHaveTextContent("A confirmar");
+    expect(summary).toHaveTextContent("Unidades en total: 5");
+  });
+
+  it("con todas las líneas autorizadas conserva el total distribuidor completo", () => {
+    renderDealer({
+      presented: [{ line: { productId: "raptor+", qty: 2 }, product, subtotal: 1000 }],
+      distributorTotal: 800,
+      distributorNetByProduct: { "raptor+": 800 },
+      distributorListTotal: 1000,
+      distributorListByProduct: { "raptor+": 1000 },
+    });
+    const summary = document.querySelector(".checkout-summary") as HTMLElement;
+    expect(summary).toHaveTextContent("Total distribuidor");
+    expect(summary).toHaveTextContent("800,00 $");
+    expect(summary).not.toHaveTextContent("Subtotal con precios disponibles");
+    expect(summary).not.toHaveTextContent("Importe pendiente de confirmación");
+    expect(document.querySelector(".checkout-total--subtotal")).toBeNull();
+  });
+});
