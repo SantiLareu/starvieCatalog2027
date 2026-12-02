@@ -66,6 +66,17 @@ type CheckoutModalProps = {
   distributorTotal?: number | null;
   /** Subtotal neto del servidor por producto (para el resumen). */
   distributorNetByProduct?: Record<string, number | null>;
+  /**
+   * Subtotal de LISTA del servidor por producto (canal distribuidor).
+   *
+   * El precio de lista del catálogo (cliente) es el precio PÚBLICO: no
+   * está autorizado para el canal distribuidor. Sólo la cotización vigente
+   * del servidor, para esa línea y esa cantidad, puede mostrarse como
+   * importe de lista.
+   */
+  distributorListByProduct?: Record<string, number | null>;
+  /** Total de LISTA autorizado por el servidor; null = a confirmar. */
+  distributorListTotal?: number | null;
   onDistributorSessionExpired?: () => void;
   /**
    * Prueba de continuidad de la sesión de distribuidor (SOLO en memoria): el
@@ -129,6 +140,8 @@ export function CheckoutModal({
   distributorDiscountConfirmed = false,
   distributorTotal = null,
   distributorNetByProduct,
+  distributorListByProduct,
+  distributorListTotal = null,
   onDistributorSessionExpired,
   distributorSessionFingerprint = null,
 }: CheckoutModalProps) {
@@ -628,6 +641,45 @@ export function CheckoutModal({
     }
   }, [rateLimited, retryUntil]);
 
+  /* ── Importes y unidades del resumen ─────────────────────────────── */
+  /* Unidades del pedido: la suma de las cantidades de las líneas que se
+     muestran (nada más). */
+  const presentedUnits = useMemo(
+    () => presented.reduce((sum, { line }) => sum + line.qty, 0),
+    [presented],
+  );
+  /* Canal PÚBLICO: la suma de las líneas CON precio. Una línea sin precio
+     NO es precio cero: se cuenta aparte (nunca se suma). */
+  const publicPricing = useMemo(() => {
+    let sum = 0;
+    let priced = 0;
+    let pending = 0;
+    for (const { product, subtotal } of presented) {
+      if (hasPrice(product) && subtotal != null) {
+        sum += subtotal;
+        priced += 1;
+        continue;
+      }
+      pending += 1;
+    }
+    return { sum, priced, pending };
+  }, [presented]);
+
+  /* Importes NETOS ya autorizados por el servidor, línea por línea: cada
+     línea cuenta sólo si el servidor autorizó SU importe para SU cantidad.
+     Las líneas que todavía no tienen importe se cuentan aparte. */
+  const distributorAuthorized = useMemo(() => {
+    let sum = 0;
+    let authorized = 0;
+    for (const { line } of presented) {
+      const net = distributorNetByProduct?.[line.productId];
+      if (net == null) continue;
+      sum += net;
+      authorized += 1;
+    }
+    return { sum, authorized, pending: presented.length - authorized };
+  }, [presented, distributorNetByProduct]);
+
   /* ── Render ──────────────────────────────────────────────────────── */
   if (!open) return null;
 
@@ -766,17 +818,50 @@ export function CheckoutModal({
                       )
                     ) : null}
                   </div>
-                  {hasPrice(product) && subtotal != null ? <span className="checkout-line-subtotal">
-                    {distributorMode ? `Lista ${formatPrice(subtotal)}` : formatPrice(subtotal)}
+                  {distributorMode ? (
+                    /* El importe de lista del canal distribuidor lo autoriza
+                       el servidor: nunca el precio del catálogo (cliente). */
+                    distributorListByProduct?.[line.productId] != null ? <span className="checkout-line-subtotal">
+                      Lista {formatPrice(distributorListByProduct[line.productId] as number)}
+                    </span> : null
+                  ) : hasPrice(product) && subtotal != null ? <span className="checkout-line-subtotal">
+                    {formatPrice(subtotal)}
                   </span> : null}
                 </li>
               ))}
             </ul>
-            {total != null && presented.length > 0 && presented.every(({ product }) => hasPrice(product)) ? <p className="checkout-total">
-              <span>{distributorMode ? "Total lista" : "Total"}</span> <strong>{formatPrice(total)}</strong>
-            </p> : null}
+            {/* Rótulo y valor separados: la unidad es un dato de primer
+                nivel (un escalón debajo del total), no una nota al pie.
+                El texto funcional no cambia. */}
+            <p className="checkout-units">
+              <span className="checkout-units__label">Unidades en total:</span>{" "}
+              <strong className="checkout-units__value">{presentedUnits}</strong>
+            </p>
             {distributorMode ? (
               <>
+                {distributorListTotal != null ? <p className="checkout-total">
+                  <span>Total lista</span> <strong>{formatPrice(distributorListTotal)}</strong>
+                </p> : null}
+                {/* Mientras alguna línea no tenga importe del servidor, el
+                    total no es definitivo: se muestra sólo lo autorizado. */}
+                {distributorAuthorized.pending > 0 ? (
+                  distributorAuthorized.authorized > 0 ? (
+                    <>
+                      <p className="checkout-total checkout-total--subtotal">
+                        <span>Subtotal con precios disponibles</span>{" "}
+                        <strong>{formatPrice(distributorAuthorized.sum)}</strong>
+                      </p>
+                      <p className="future-note">
+                        No es el total definitivo: hay {distributorAuthorized.pending}{" "}
+                        {distributorAuthorized.pending === 1 ? "producto" : "productos"} sin
+                        importe confirmado por el servidor.
+                      </p>
+                    </>
+                  ) : (
+                    /* Ninguna línea tiene importe: no hay nada que sumar. */
+                    <p className="checkout-total--pending">Importe pendiente de confirmación</p>
+                  )
+                ) : null}
                 <p className="checkout-total checkout-total--distributor">
                   <span>
                     Total distribuidor
@@ -795,7 +880,26 @@ export function CheckoutModal({
                   y podés consultarla con RealStep.
                 </p>
               </>
-            ) : null}
+            ) : publicPricing.pending === 0 && presented.length > 0 && total != null ? <p className="checkout-total">
+              <span>Total</span> <strong>{formatPrice(total)}</strong>
+            </p> : publicPricing.priced > 0 ? (
+              <>
+                {/* El importe mostrado es la suma de las líneas CON precio:
+                    no es el total definitivo del pedido. */}
+                <p className="checkout-total checkout-total--subtotal">
+                  <span>Subtotal con precios disponibles</span>{" "}
+                  <strong>{formatPrice(publicPricing.sum)}</strong>
+                </p>
+                <p className="future-note">
+                  No es el total definitivo: hay {publicPricing.pending}{" "}
+                  {publicPricing.pending === 1 ? "producto" : "productos"} sin precio
+                  pendiente de confirmación.
+                </p>
+              </>
+            ) : (
+              /* Ninguna línea tiene precio: no hay importe que mostrar. */
+              <p className="checkout-total--pending">Importe pendiente de confirmación</p>
+            )}
             <p className="future-note">
               Precio y stock se reconfirman al procesar el pedido.
             </p>

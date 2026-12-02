@@ -11,6 +11,7 @@ import { CheckoutModal } from "./CheckoutModal";
 import { submitOrder, type OrderPayload, type SubmitResult } from "./orders";
 import * as orderAttempt from "./orderAttempt";
 import type { CommerceProduct, PresentedLine } from "./types";
+import styles from "../styles.css?raw";
 
 afterEach(() => {
   cleanup();
@@ -93,6 +94,24 @@ function fillValidForm() {
   fireEvent.change(screen.getByLabelText(/Localidad/), {
     target: { value: "La Plata" },
   });
+}
+
+/* Lectura de la hoja de estilos del proyecto: permite fijar por prueba la
+   jerarquía visual (tamaño del rótulo, del valor y del total) sin depender
+   de un navegador. No modifica nada: sólo lee el archivo. */
+function cssRuleFor(selector: string): string {
+  const css = styles;
+  for (const match of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const parts = match[1].split(",").map((part) => part.trim());
+    if (parts.includes(selector)) return match[2];
+  }
+  throw new Error(`No hay regla CSS para ${selector}`);
+}
+
+function cssFontSizeRem(selector: string): number {
+  const size = cssRuleFor(selector).match(/font-size:\s*([\d.]+)rem/);
+  if (!size) throw new Error(`La regla ${selector} no declara font-size en rem`);
+  return Number(size[1]);
 }
 
 function renderModal(overrides = {}) {
@@ -1799,5 +1818,100 @@ describe("checkout público · estados definitivos y resolución del intento", (
     await waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2));
     const secondKey = JSON.parse(localStorage.getItem(LOCAL_KEY)!).idempotencyKey;
     expect(secondKey).not.toBe(firstKey);
+  });
+});
+
+/* ══════════════════════════════════════════════════════════════════
+ * Subtotal con los precios disponibles + cantidad total de unidades.
+ * ══════════════════════════════════════════════════════════════════ */
+describe("CheckoutModal · importes y unidades del pedido", () => {
+  const otro: CommerceProduct = { ...product, id: "otro", nombre: "Otro" };
+
+  it("muestra el subtotal con los precios disponibles y aclara que no es el total definitivo", () => {
+    renderModal({
+      presented: [
+        { line: { productId: "raptor+", qty: 2 }, product: { ...product, precio: null }, subtotal: null },
+        { line: { productId: "otro", qty: 1 }, product: otro, subtotal: 500 },
+      ],
+      total: null,
+    });
+    const summary = document.querySelector(".checkout-summary") as HTMLElement;
+    const total = document.querySelector(".checkout-total") as HTMLElement;
+    expect(summary).toHaveTextContent("Subtotal con precios disponibles");
+    /* Sólo la suma de las líneas CON precio (nunca un cero por el precio
+       ausente). */
+    expect(total.textContent?.replace(/\s+/g, " ")).toBe(
+      "Subtotal con precios disponibles 500,00 $",
+    );
+    expect(summary).not.toHaveTextContent("1.000,00 $");
+    expect(summary).toHaveTextContent("No es el total definitivo");
+    expect(summary).toHaveTextContent("1 producto sin precio pendiente de confirmación");
+  });
+
+  it("sin ningún precio con importe indica que el importe está pendiente y no muestra importes", () => {
+    renderModal({
+      presented: [
+        { line: { productId: "raptor+", qty: 2 }, product: { ...product, precio: null }, subtotal: null },
+      ],
+      total: null,
+    });
+    const summary = document.querySelector(".checkout-summary") as HTMLElement;
+    expect(summary).toHaveTextContent("Importe pendiente de confirmación");
+    expect(summary).not.toHaveTextContent("$");
+    /* Sin importes no hay fila de total. */
+    expect(document.querySelector(".checkout-total")).toBeNull();
+  });
+
+  it("con todos los precios muestra el total completo (comportamiento previo)", () => {
+    renderModal();
+    const total = document.querySelector(".checkout-total");
+    expect(total).toHaveTextContent("Total");
+    expect(total).toHaveTextContent("1.000,00 $");
+    expect(document.querySelector(".checkout-summary")).not.toHaveTextContent("Subtotal con precios disponibles");
+  });
+
+  it("muestra la cantidad total de unidades del pedido", () => {
+    renderModal({
+      presented: [
+        { line: { productId: "raptor+", qty: 4 }, product, subtotal: 2000 },
+        { line: { productId: "otro", qty: 4 }, product: otro, subtotal: 2000 },
+      ],
+      total: 4000,
+    });
+    const summary = document.querySelector(".checkout-summary") as HTMLElement;
+    expect(summary).toHaveTextContent("Unidades en total: 8");
+    /* El detalle individual de cada línea se conserva. */
+    expect(summary).toHaveTextContent("4 unidades");
+  });
+
+  it("el bloque de unidades separa rótulo y valor y deja de ser una nota genérica", () => {
+    renderModal({
+      presented: [
+        { line: { productId: "raptor+", qty: 4 }, product, subtotal: 2000 },
+        { line: { productId: "otro", qty: 4 }, product: otro, subtotal: 2000 },
+      ],
+      total: 4000,
+    });
+    const units = document.querySelector(".checkout-units") as HTMLElement | null;
+    expect(units).not.toBeNull();
+    /* Rótulo y valor son elementos propios: se pueden jerarquizar por CSS. */
+    expect(units?.querySelector(".checkout-units__label")?.textContent).toBe("Unidades en total:");
+    expect(units?.querySelector(".checkout-units__value")?.textContent).toBe("8");
+    /* El texto funcional no cambia. */
+    expect(units?.textContent?.replace(/\s+/g, " ")).toBe("Unidades en total: 8");
+    /* No es la nota genérica compartida (.future-note): la unidad es un
+       dato de primer nivel, un escalón debajo del total. */
+    expect(units?.classList.contains("future-note")).toBe(false);
+  });
+
+  it("la jerarquía visual deja el valor de unidades un escalón debajo del total", () => {
+    const label = cssFontSizeRem(".checkout-units__label");
+    const value = cssFontSizeRem(".checkout-units__value");
+    const total = cssFontSizeRem(".checkout-total strong");
+    /* El valor se lee más que el rótulo, pero no compite con el total. */
+    expect(label).toBeLessThan(value);
+    expect(value).toBeLessThan(total);
+    /* La nota genérica compartida no se toca (el ajuste es local). */
+    expect(cssFontSizeRem(".future-note")).toBe(0.69);
   });
 });

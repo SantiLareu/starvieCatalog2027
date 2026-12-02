@@ -14,6 +14,7 @@ import {
   distributorPendingLabel,
   discountBadgeLabel,
   formatAmountWithSymbol,
+  roundToCents,
   type DistributorLinePricing,
 } from "./distributor/pricingDisplay";
 import "./distributor/cart-distributor.css";
@@ -110,6 +111,70 @@ export function CartDrawer() {
     return map;
   }, [isDistributor, presented, distributorPricing]);
 
+  /* Precio de LISTA por línea en el canal DISTRIBUIDOR: lo autoriza el
+     servidor en la cotización de ESA línea y ESA cantidad. El precio del
+     catálogo (el cliente) es el precio público: no está autorizado para el
+     canal distribuidor, así que nunca se presenta como importe. */
+  const distributorListPricing = useMemo(() => {
+    const map: Record<string, { listUnitPrice: number; listSubtotal: number } | null> = {};
+    if (!isDistributor || !distributor) return map;
+    for (const { line } of presented) {
+      const pricing = distributorPricing[line.productId];
+      // Sin una cotización vigente y validada para esta línea no hay
+      // importe de lista que mostrar (falla cerrado).
+      const quote = pricing?.kind === "ready" ? distributor.quoteFor(line.productId, line.qty) : null;
+      const listUnitPrice = quote?.status === "ready" ? quote.line.listUnitPrice : null;
+      if (listUnitPrice == null || !Number.isFinite(listUnitPrice) || listUnitPrice < 0) {
+        map[line.productId] = null;
+        continue;
+      }
+      map[line.productId] = {
+        listUnitPrice,
+        listSubtotal: roundToCents(listUnitPrice * line.qty),
+      };
+    }
+    return map;
+  }, [isDistributor, distributor, presented, distributorPricing]);
+
+  /* Total de LISTA del distribuidor: sólo si TODAS las líneas tienen
+     importe de lista autorizado. Un total parcial no se presenta como
+     total. */
+  const distributorListTotal = useMemo<number | null>(() => {
+    if (!isDistributor || presented.length === 0) return null;
+    let sum = 0;
+    for (const { line } of presented) {
+      const list = distributorListPricing[line.productId];
+      if (!list) return null;
+      sum += list.listSubtotal;
+    }
+    return sum;
+  }, [isDistributor, presented, distributorListPricing]);
+
+  /* Importes NETOS ya autorizados por el servidor, línea por línea: cada
+     línea cuenta sólo si el servidor autorizó SU importe para SU cantidad.
+     Las líneas que todavía no tienen importe se cuentan aparte (nunca se
+     suman ni se rellenan con otro precio). */
+  const distributorAuthorized = useMemo(() => {
+    let sum = 0;
+    let authorized = 0;
+    for (const { line } of presented) {
+      const net = distributorNetByProduct[line.productId];
+      if (net == null) continue;
+      sum += net;
+      authorized += 1;
+    }
+    return { sum, authorized, pending: presented.length - authorized };
+  }, [presented, distributorNetByProduct]);
+
+  /* Subtotal de lista por producto (para el resumen del checkout). */
+  const distributorListByProduct = useMemo(() => {
+    const map: Record<string, number | null> = {};
+    for (const { line } of presented) {
+      map[line.productId] = distributorListPricing[line.productId]?.listSubtotal ?? null;
+    }
+    return map;
+  }, [presented, distributorListPricing]);
+
   const distributorTotal = useMemo<number | null>(() => {
     if (!isDistributor || presented.length === 0) return null;
     let sum = 0;
@@ -129,6 +194,30 @@ export function CartDrawer() {
     if (kinds.some(kind => kind === "loading")) return distributorPendingLabel("loading");
     return distributorPendingLabel("pending");
   }, [presented, distributorPricing]);
+
+  /* Unidades del pedido: la suma de las cantidades de las líneas que se
+     muestran (nada más). */
+  const presentedUnits = useMemo(
+    () => presented.reduce((sum, { line }) => sum + line.qty, 0),
+    [presented],
+  );
+
+  /* Importes del canal PÚBLICO: la suma de las líneas CON precio. Una
+     línea sin precio NO es precio cero: se cuenta aparte (nunca se suma). */
+  const publicPricing = useMemo(() => {
+    let sum = 0;
+    let priced = 0;
+    let pending = 0;
+    for (const { product, subtotal } of presented) {
+      if (hasPrice(product) && subtotal != null) {
+        sum += subtotal;
+        priced += 1;
+        continue;
+      }
+      pending += 1;
+    }
+    return { sum, priced, pending };
+  }, [presented]);
 
   useEffect(() => {
     if (!cartOpen) return;
@@ -223,13 +312,19 @@ export function CartDrawer() {
             <ul className="cart-lines">
               {presented.map(({ line, product, subtotal }) => {
                   const pricing = distributorPricing[line.productId];
+                  /* Importe unitario de lista de la línea: en el canal
+                     distribuidor lo autoriza el servidor; en el público, el
+                     catálogo vigente. */
+                  const listUnitPrice = isDistributor
+                    ? distributorListPricing[line.productId]?.listUnitPrice ?? null
+                    : (hasPrice(product) ? product.precio : null);
                   return (
                   <li key={line.productId} className="cart-line">
                     <div className="cart-line-info">
                       <strong>{product.nombre}</strong>
                       {product.sku ? <small>SKU {product.sku}</small> : null}
-                      {hasPrice(product) ? <span className="cart-line-price">
-                        {isDistributor ? "Precio lista " : ""}{money(product.precio)} c/u
+                      {listUnitPrice != null ? <span className="cart-line-price">
+                        {isDistributor ? "Precio lista " : ""}{money(listUnitPrice)} c/u
                       </span> : null}
                       {isDistributor && hasPrice(product) ? (() => {
                         if (!pricing) return null;
@@ -301,27 +396,78 @@ export function CartDrawer() {
               })}
             </ul>
             <footer className="cart-footer">
-              {total != null && presented.every(({ product }) => hasPrice(product)) ? <div className="cart-total">
-                <span>{isDistributor ? "Total lista" : "Total"}</span>
-                <strong>{money(total)}</strong>
-              </div> : null}
+              {/* Rótulo y valor separados: la unidad es un dato de primer
+                  nivel (un escalón debajo del total), no una nota al pie.
+                  El texto funcional no cambia. */}
+              <p className="cart-units">
+                <span className="cart-units__label">Unidades en total:</span>{" "}
+                <strong className="cart-units__value">{presentedUnits}</strong>
+              </p>
               {isDistributor ? (
-                <div className="cart-total cart-total--distributor">
-                  <span>
-                    Total distribuidor
-                    {distributor?.discountPercent != null && distributor.discountConfirmed ? (
-                      <em className="cart-distributor-badge">{discountBadgeLabel(distributor.discountPercent)}</em>
-                    ) : null}
-                  </span>
-                  {distributorTotal != null ? (
-                    <strong>{money(distributorTotal)}</strong>
-                  ) : (
-                    <strong className="cart-distributor-pending">
-                      {presented.length > 0 ? distributorTotalLabel : "—"}
-                    </strong>
-                  )}
+                <>
+                  {distributorListTotal != null ? <div className="cart-total">
+                    <span>Total lista</span>
+                    <strong>{money(distributorListTotal)}</strong>
+                  </div> : null}
+                  {/* Mientras alguna línea no tenga importe del servidor, el
+                      total no es definitivo: se muestra sólo lo autorizado. */}
+                  {distributorAuthorized.pending > 0 ? (
+                    distributorAuthorized.authorized > 0 ? (
+                      <>
+                        <div className="cart-total cart-total--subtotal">
+                          <span>Subtotal con precios disponibles</span>
+                          <strong>{money(distributorAuthorized.sum)}</strong>
+                        </div>
+                        <p className="future-note">
+                          No es el total definitivo: hay {distributorAuthorized.pending}{" "}
+                          {distributorAuthorized.pending === 1 ? "producto" : "productos"} sin
+                          importe confirmado por el servidor.
+                        </p>
+                      </>
+                    ) : (
+                      /* Ninguna línea tiene importe: no hay nada que sumar. */
+                      <p className="cart-total--pending">Importe pendiente de confirmación</p>
+                    )
+                  ) : null}
+                  <div className="cart-total cart-total--distributor">
+                    <span>
+                      Total distribuidor
+                      {distributor?.discountPercent != null && distributor.discountConfirmed ? (
+                        <em className="cart-distributor-badge">{discountBadgeLabel(distributor.discountPercent)}</em>
+                      ) : null}
+                    </span>
+                    {distributorTotal != null ? (
+                      <strong>{money(distributorTotal)}</strong>
+                    ) : (
+                      <strong className="cart-distributor-pending">
+                        {presented.length > 0 ? distributorTotalLabel : "—"}
+                      </strong>
+                    )}
+                  </div>
+                </>
+              ) : publicPricing.pending === 0 && total != null ? (
+                <div className="cart-total">
+                  <span>Total</span>
+                  <strong>{money(total)}</strong>
                 </div>
-              ) : null}
+              ) : publicPricing.priced > 0 ? (
+                <>
+                  {/* El importe mostrado es la suma de las líneas CON precio:
+                      no es el total definitivo del pedido. */}
+                  <div className="cart-total cart-total--subtotal">
+                    <span>Subtotal con precios disponibles</span>
+                    <strong>{money(publicPricing.sum)}</strong>
+                  </div>
+                  <p className="future-note">
+                    No es el total definitivo: hay {publicPricing.pending}{" "}
+                    {publicPricing.pending === 1 ? "producto" : "productos"} sin precio
+                    pendiente de confirmación.
+                  </p>
+                </>
+              ) : (
+                /* Ninguna línea tiene precio: no hay importe que mostrar. */
+                <p className="cart-total--pending">Importe pendiente de confirmación</p>
+              )}
               {isDistributor ? (
                 <p className="future-note">
                   Importes cotizados por el servidor. El total final se confirma al procesar el pedido.
@@ -359,6 +505,10 @@ export function CartDrawer() {
         distributorDiscountConfirmed={distributor?.discountConfirmed ?? false}
         distributorTotal={distributorTotal}
         distributorNetByProduct={distributorNetByProduct}
+        /* Importes de LISTA del canal distribuidor: los autoriza el
+           servidor (cotización vigente de cada línea y cantidad). */
+        distributorListTotal={distributorListTotal}
+        distributorListByProduct={distributorListByProduct}
         onDistributorSessionExpired={() => distributor?.expireSession()}
         /* Prueba de continuidad de la sesión (sólo memoria): el identificador
            opaco de sesión que devuelve el backend. El backend devuelve el

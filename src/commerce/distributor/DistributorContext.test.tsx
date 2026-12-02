@@ -865,7 +865,20 @@ describe("DistributorContext · la revalidación oculta los precios desde que em
  * nunca se sustituye por el descuento ni por el vencimiento.
  * ═════════════════════════════════════════════════ */
 describe("DistributorContext · prueba de continuidad (identificador de sesión)", () => {
-  const EXPIRES_AT = "2026-11-20T20:00:00.000Z";
+  let expiresAt: string;
+  let nextExpiresAt: string;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const now = Date.now();
+    const hourMs = 3_600_000;
+    expiresAt = new Date(now + hourMs).toISOString();
+    nextExpiresAt = new Date(now + 25 * hourMs).toISOString();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
   it("sin sesión autenticada no hay prueba", async () => {
     vi.stubGlobal(
@@ -892,7 +905,7 @@ describe("DistributorContext · prueba de continuidad (identificador de sesión)
             sessionId: SESSION_ID,
             authenticated: true,
             discountPercent: 20,
-            expiresAt: EXPIRES_AT,
+            expiresAt,
           });
         }
         throw new Error(`fetch inesperado: ${url}`);
@@ -920,7 +933,7 @@ describe("DistributorContext · prueba de continuidad (identificador de sesión)
             sessionId: SESSION_ID,
             authenticated: true,
             discountPercent: 20,
-            expiresAt: EXPIRES_AT,
+            expiresAt,
           });
         }
         throw new Error(`fetch inesperado: ${url}`);
@@ -958,9 +971,7 @@ describe("DistributorContext · prueba de continuidad (identificador de sesión)
             sessionId: loginCalls === 1 ? SESSION_ID : OTHER_SESSION_ID,
             authenticated: true,
             discountPercent: 20,
-            expiresAt: loginCalls === 1
-              ? EXPIRES_AT
-              : "2026-11-21T20:00:00.000Z",
+            expiresAt: loginCalls === 1 ? expiresAt : nextExpiresAt,
           });
         }
         if (url.includes("/api/distributor/logout")) {
@@ -1007,7 +1018,7 @@ describe("DistributorContext · prueba de continuidad (identificador de sesión)
             ok: true,
             authenticated: true,
             discountPercent: 20,
-            expiresAt: EXPIRES_AT,
+            expiresAt,
           });
         }
         throw new Error(`fetch inesperado: ${url}`);
@@ -1022,7 +1033,7 @@ describe("DistributorContext · prueba de continuidad (identificador de sesión)
     await waitFor(() => expect(authText()).toBe("authenticated"));
     expect(fingerprintText()).toBe("none");
     expect(fingerprintText()).not.toContain("v1:");
-    expect(fingerprintText()).not.toContain(EXPIRES_AT);
+    expect(fingerprintText()).not.toContain(expiresAt);
   });
 
   it("dos sesiones con el MISMO descuento y el MISMO vencimiento tienen pruebas DISTINTAS", async () => {
@@ -1043,7 +1054,7 @@ describe("DistributorContext · prueba de continuidad (identificador de sesión)
             sessionId: loginCalls === 1 ? SESSION_ID : OTHER_SESSION_ID,
             authenticated: true,
             discountPercent: 20,
-            expiresAt: EXPIRES_AT,
+            expiresAt,
           });
         }
         if (url.includes("/api/distributor/logout")) {
