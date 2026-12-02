@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Request } from "@playwright/test";
 
 test("completed vencido se limpia sin borrar el carrito de una compra nueva", async ({ page }) => {
   let orderRequests = 0;
@@ -33,9 +33,10 @@ test("completed vencido se limpia sin borrar el carrito de una compra nueva", as
 });
 
 test("el checkout usa el WebP precargado desde el carrito solo en desktop", async ({ page, isMobile }) => {
-  const heroRequests: string[] = [];
+  const heroPath = "/checkout/checkout-hero-raptor.webp";
+  const heroRequests: Request[] = [];
   page.on("request", request => {
-    if (request.url().includes("/checkout/checkout-hero-raptor.")) heroRequests.push(request.url());
+    if (request.url().includes("/checkout/checkout-hero-raptor.")) heroRequests.push(request);
   });
 
   await page.goto("/");
@@ -45,19 +46,21 @@ test("el checkout usa el WebP precargado desde el carrito solo en desktop", asyn
   await page.locator('.catalog-leaf[data-book-index="17"] [data-product-id]').first().click();
   await page.getByRole("button", { name: "Agregar al pedido" }).click();
   const heroResponse = isMobile ? null : page.waitForResponse(response =>
-    response.url().endsWith("/checkout/checkout-hero-raptor.webp"));
+    response.url().endsWith(heroPath));
   await page.locator(".cart-button").click();
 
   if (heroResponse) {
     const hero = await heroResponse;
     expect(hero.ok()).toBe(true);
-    expect((await hero.body()).length).toBeLessThan(200_000);
+    const { responseBodySize } = await hero.request().sizes();
+    expect(responseBodySize).toBeGreaterThan(0);
+    expect(responseBodySize).toBeLessThan(200_000);
   }
 
   await page.getByRole("button", { name: "Finalizar pedido" }).click();
   const image = page.locator(".checkout-visual img");
   const initialFrame = await page.locator(".checkout-modal").evaluate(el => [el.clientWidth, el.clientHeight]);
-  await expect(image).toHaveAttribute("src", "/checkout/checkout-hero-raptor.webp");
+  await expect(image).toHaveAttribute("src", heroPath);
   if (isMobile) {
     await expect(page.locator(".checkout-visual")).toBeHidden();
     expect(heroRequests).toHaveLength(0);
@@ -65,7 +68,11 @@ test("el checkout usa el WebP precargado desde el carrito solo en desktop", asyn
     await expect(image).toHaveCSS("object-fit", "cover");
     await expect(image).toHaveCSS("object-position", "15% 50%");
     await expect.poll(() => image.evaluate(el => (el as HTMLImageElement).complete && (el as HTMLImageElement).naturalWidth > 0)).toBe(true);
-    expect(heroRequests).toHaveLength(1);
+    expect([...new Set(heroRequests.map(request => new URL(request.url()).pathname))]).toEqual([heroPath]);
+    // Vite sirve el WebP con no-cache. Chromium puede revalidarlo al abrir el
+    // checkout, pero el cuerpo de la imagen sólo debe transferirse una vez.
+    const transfers = await Promise.all(heroRequests.map(request => request.sizes()));
+    expect(transfers.filter(({ responseBodySize }) => responseBodySize > 0)).toHaveLength(1);
     const loadedFrame = await page.locator(".checkout-modal").evaluate(el => [el.clientWidth, el.clientHeight]);
     expect(loadedFrame).toEqual(initialFrame);
   }
