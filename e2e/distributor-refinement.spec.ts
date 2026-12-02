@@ -38,12 +38,13 @@ function corsHeaders(route: Route): Record<string, string> {
   };
 }
 
-async function mockDistributor(page: Page) {
+async function mockDistributor(page: Page, listUnitPrice = LIST_PRICE) {
   const orderCalls: string[] = [];
+  const quotes: { productId: string; qty: number }[] = [];
   // Bloqueo general: cualquier host que no sea el servidor local se corta.
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
-    if (url.hostname === "127.0.0.1" || url.hostname === "localhost") {
+    if ((url.hostname === "127.0.0.1" || url.hostname === "localhost") && !url.pathname.startsWith("/api/")) {
       await route.continue();
       return;
     }
@@ -87,6 +88,7 @@ async function mockDistributor(page: Page) {
     const url = new URL(route.request().url());
     const productId = url.searchParams.get("productId") ?? "";
     const qty = Number(url.searchParams.get("qty") ?? "1");
+    quotes.push({ productId, qty });
     const netSubtotal = NET_UNIT_PRICE * qty;
     await route.fulfill({
       status: 200,
@@ -100,17 +102,17 @@ async function mockDistributor(page: Page) {
           {
             productId,
             qty,
-            listUnitPrice: LIST_PRICE,
+            listUnitPrice,
             netUnitPrice: NET_UNIT_PRICE,
             netSubtotal,
           },
         ],
-        listTotal: LIST_PRICE * qty,
+        listTotal: listUnitPrice * qty,
         netTotal: netSubtotal,
       }),
     });
   });
-  return orderCalls;
+  return { orderCalls, quotes };
 }
 
 async function seedCart(page: Page, productId: string, qty: number) {
@@ -141,7 +143,7 @@ test.describe("Refinamiento de distribuidores", () => {
   });
 
   test("el carrito muestra el subtotal cotizado por el servidor, no el de lista", async ({ page }) => {
-    const orderCalls = await mockDistributor(page);
+    const { orderCalls } = await mockDistributor(page);
     await seedCart(page, "eternal", 5);
     await page.goto("/");
     await page.getByRole("button", { name: /Abrir pedido/ }).first().click();
@@ -157,27 +159,39 @@ test.describe("Refinamiento de distribuidores", () => {
     expect(orderCalls).toEqual([]);
   });
 
-  test("la ficha y el carrito muestran el precio distribuidor cotizado", async ({ page }, testInfo) => {
-    // La navegación por páginas y la ficha editorial son superficies de escritorio.
-    test.skip(testInfo.project.name.includes("mobile"), "la navegación por páginas es una superficie de escritorio");
-    const orderCalls = await mockDistributor(page);
-    await seedCart(page, "eternal", 5);
+  test("la ficha y el carrito muestran el precio distribuidor cotizado", async ({ page }) => {
+    const productId = "eternal";
+    const response = await page.request.get("/products.json");
+    expect(response.ok()).toBe(true);
+    const catalog = await response.json();
+    const product = (catalog.products as { id: string; nombre: string; precio: number | null }[])
+      .find(({ id }) => id === productId);
+    if (!product || product.precio == null || product.precio <= 0) {
+      throw new Error("Eternal debe tener un precio de lista para comprobar la cotización");
+    }
+    const { orderCalls, quotes } = await mockDistributor(page, product.precio);
+    await seedCart(page, productId, 5);
     await page.goto("/");
-    /* La ficha del producto: el importe lo devuelve el servidor, nunca el
-       frontend. Eternal: 372.000 de lista → 297.600 cotizados (20%). */
     await page.getByRole("button", { name: "Ir a una página" }).click();
     await page.locator("#page-number").fill("15");
     await page.locator(".page-picker button[type='submit']").click();
     await expect(page.getByTestId("page-indicator")).toContainText("15");
-    await page.locator('[data-product-id="eternal"]:visible').first().click();
-    const ficha = page.locator(".product-modal");
-    await expect(ficha).toBeVisible();
-    const priceLine = ficha.getByTestId("distributor-price-line");
-    await expect(priceLine).toBeVisible();
-    await expect(priceLine).toContainText("$ 297.600");
-    await expect(priceLine).toContainText("20% de descuento");
-    /* El precio de lista no puede aparecer como precio distribuidor. */
-    await expect(priceLine).not.toContainText("$ 372.000");
+    const hotspot = page.locator(`[data-product-id="${productId}"]:visible`).first();
+    const ficha = page.getByRole("dialog", { name: product.nombre, exact: true });
+    await expect(async () => {
+      await hotspot.click();
+      await expect(ficha).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 12_000 });
+
+    const list = ficha.locator(".product-price--list");
+    const net = ficha.locator('.product-price--net[data-has-net="true"]');
+    const listAmount = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 2 }).format(product.precio);
+    await expect(list.getByText("Precio lista", { exact: true })).toBeVisible();
+    await expect(list.locator(".product-price__amount")).toHaveText(`$ ${listAmount}`);
+    await expect.poll(() => quotes).toContainEqual({ productId, qty: 1 });
+    await expect(net.getByText("Precio distribuidor", { exact: true })).toBeVisible();
+    await expect(net.locator(".product-price__amount")).toHaveText("$ 297.600");
+    await expect(net.locator(".product-price__discount")).toHaveText("−20%");
     /* La ficha es un modal con su propio fondo (modal-backdrop): el carrito
        queda debajo y no se puede pulsar. Se cierra con su control real
        («Cerrar ficha»), como haría la persona usuaria, y recién después se
@@ -188,6 +202,7 @@ test.describe("Refinamiento de distribuidores", () => {
     await page.getByRole("button", { name: /Abrir pedido/ }).first().click();
     const drawer = page.getByRole("dialog", { name: "Pedido" });
     await expect(drawer).toBeVisible();
+    await expect.poll(() => quotes).toContainEqual({ productId, qty: 5 });
     await expect(drawer.locator(".cart-line").first()).toContainText("Distribuidor $ 297.600,00 c/u");
     /* Ningún pedido: sólo lecturas. */
     expect(orderCalls).toEqual([]);
