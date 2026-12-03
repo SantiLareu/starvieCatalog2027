@@ -742,6 +742,8 @@ describe("CheckoutModal distribuidor · estados de precio", () => {
     expect(summary).toHaveTextContent("Unidades en total: 5");
     /* El detalle por línea se conserva. */
     expect(summary).toHaveTextContent("Distribuidor 800,00 $");
+    expect(summary).toHaveTextContent("Precio pendiente");
+    expect(summary).not.toHaveTextContent("Total distribuidor");
   });
 
   it("sin ninguna línea autorizada indica que el importe está pendiente y conserva el estado del canal", () => {
@@ -749,10 +751,20 @@ describe("CheckoutModal distribuidor · estados de precio", () => {
     const summary = document.querySelector(".checkout-summary") as HTMLElement;
     expect(summary).toHaveTextContent("Importe pendiente de confirmación");
     expect(document.querySelector(".checkout-total--subtotal")).toBeNull();
-    /* El estado del canal sigue visible: total a confirmar + la nota. */
-    expect(summary).toHaveTextContent("Total distribuidor");
-    expect(summary).toHaveTextContent("A confirmar");
+    expect(summary).not.toHaveTextContent("Total distribuidor");
+    expect(summary).not.toHaveTextContent("$");
+    expect(screen.getAllByText("Precio pendiente", { exact: true })).toHaveLength(2);
     expect(summary).toHaveTextContent("Unidades en total: 5");
+  });
+
+  it("distingue una consulta en curso de una cotización no disponible", () => {
+    renderDealer({
+      distributorNetByProduct: {},
+      distributorPendingByProduct: { "raptor+": "Consultando precio…", otro: "Cotización no disponible" },
+    });
+    expect(screen.getByText("Consultando precio…", { exact: true })).toBeVisible();
+    expect(screen.getByText("Cotización no disponible", { exact: true })).toBeVisible();
+    expect(screen.queryByText("Precio pendiente", { exact: true })).toBeNull();
   });
 
   it("con todas las líneas autorizadas conserva el total distribuidor completo", () => {

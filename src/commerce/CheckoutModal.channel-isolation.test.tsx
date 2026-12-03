@@ -285,12 +285,9 @@ describe("S3 · la huella del servidor aísla la compra activa", () => {
   });
 });
 
-/* ══════════════════════════════════════════════════════════════════════
- * S3 (copy) · La nota del canal distribuidor no promete lo que el backend
- * no habilita.
- * ══════════════════════════════════════════════════════════════════════ */
-describe("S3 · la nota del canal distribuidor no promete un reintento del mismo pedido", () => {
-  it("no promete reintentar el mismo pedido y conserva la referencia y el contacto", () => {
+describe("S3 · recuperación del canal distribuidor", () => {
+  it("quita el cartel general y conserva la referencia cuando el envío es incierto", async () => {
+    const submitFn = vi.fn(async (_payload: OrderPayload) => ({ kind: "unknown" as const, error: "sin red" }));
     render(
       <CheckoutModal
         open
@@ -301,18 +298,17 @@ describe("S3 · la nota del canal distribuidor no promete un reintento del mismo
         distributorMode
         distributorSessionFingerprint={FINGERPRINT}
         distributorDiscountPercent={20}
-        submitFn={vi.fn(async (_payload: OrderPayload) => ({ kind: "unknown" as const, error: "sin red" }))}
+        submitFn={submitFn}
       />,
     );
 
-    const note = document.querySelector(".checkout-distributor-note") as HTMLElement;
-    expect(note).toBeVisible();
-    /* Tras un login nuevo la huella cambia: el mismo pedido NO se puede
-       reintentar con la referencia anterior. */
-    expect(note.textContent ?? "").not.toMatch(/reintent[áa] con el mismo pedido/i);
-    expect(note.textContent ?? "").not.toMatch(/mismo pedido/i);
-    /* La salida real: la referencia conservada y el contacto de RealStep. */
-    expect(note.textContent ?? "").toMatch(/referencia/i);
-    expect(note.textContent ?? "").toMatch(/RealStep/);
+    expect(screen.queryByText(/^Pedido de distribuidor: el importe final/)).toBeNull();
+    fillContact();
+    fireEvent.click(screen.getByRole("button", { name: "Enviar pedido" }));
+    await screen.findByRole("button", { name: "Iniciar pedido nuevo" });
+    expect(submitFn).toHaveBeenCalledOnce();
+    const payload = submitFn.mock.calls[0][0];
+    expect(payload.lines).toEqual(lines);
+    expect(screen.getByText(payload.idempotencyKey)).toBeVisible();
   });
 });
