@@ -76,10 +76,6 @@
 .cart-total--distributor .cart-distributor-badge {
   margin-left: 0;
 }
-.cart-total--distributor .cart-distributor-pending {
-  color: #777a80;
-  font-size: 0.9rem;
-}
 .cart-distributor-badge {
   margin-left: 8px;
   padding: 2px 7px;
@@ -102,17 +98,30 @@
   font-size: 0.8rem;
   font-weight: 700;
 }
+.checkout-line-distributor > .checkout-distributor-amount {
+  font: inherit;
+  color: inherit;
+  white-space: nowrap;
+}
+.checkout-summary--distributor .checkout-line,
+.checkout-summary--distributor .checkout-total {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.checkout-summary--distributor .checkout-line-info,
+.checkout-summary--distributor .checkout-total > span {
+  flex: 1 1 0;
+}
+.checkout-summary--distributor .checkout-line-subtotal,
+.checkout-summary--distributor .checkout-total > strong {
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+.checkout-summary--distributor .checkout-total {
+  column-gap: 8px;
+}
 .checkout-total--distributor strong {
   color: var(--accent);
-}
-.checkout-distributor-note {
-  margin: 8px 0 0;
-  padding: 10px 12px;
-  border-radius: 10px;
-  color: #ffb9b1;
-  background: rgba(230, 70, 55, 0.14);
-  font-size: 0.8rem;
-  line-height: 1.45;
 }
 
 /* Panel de conciliación del canal DISTRIBUIDOR. Vive en la superficie

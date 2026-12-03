@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 
 /**
  * Refinamiento visual de distribuidores (S1/S2/S3/S5):
@@ -38,9 +38,19 @@ function corsHeaders(route: Route): Record<string, string> {
   };
 }
 
-async function mockDistributor(page: Page, listUnitPrice = LIST_PRICE) {
+type QuoteRequest = { productId: string; qty: number };
+
+async function mockDistributor(page: Page, {
+  listUnitPrice = LIST_PRICE,
+  pendingProducts = new Set(["power balance"]),
+  beforeQuote,
+}: {
+  listUnitPrice?: number;
+  pendingProducts?: ReadonlySet<string>;
+  beforeQuote?: (quote: QuoteRequest) => Promise<void>;
+} = {}) {
   const orderCalls: string[] = [];
-  const quotes: { productId: string; qty: number }[] = [];
+  const quotes: QuoteRequest[] = [];
   // Bloqueo general: cualquier host que no sea el servidor local se corta.
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
@@ -89,7 +99,9 @@ async function mockDistributor(page: Page, listUnitPrice = LIST_PRICE) {
     const productId = url.searchParams.get("productId") ?? "";
     const qty = Number(url.searchParams.get("qty") ?? "1");
     quotes.push({ productId, qty });
-    const netSubtotal = NET_UNIT_PRICE * qty;
+    await beforeQuote?.({ productId, qty });
+    const pending = pendingProducts.has(productId);
+    const netSubtotal = pending ? null : NET_UNIT_PRICE * qty;
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -102,12 +114,12 @@ async function mockDistributor(page: Page, listUnitPrice = LIST_PRICE) {
           {
             productId,
             qty,
-            listUnitPrice,
-            netUnitPrice: NET_UNIT_PRICE,
+            listUnitPrice: pending ? null : listUnitPrice,
+            netUnitPrice: pending ? null : NET_UNIT_PRICE,
             netSubtotal,
           },
         ],
-        listTotal: listUnitPrice * qty,
+        listTotal: pending ? null : listUnitPrice * qty,
         netTotal: netSubtotal,
       }),
     });
@@ -115,13 +127,37 @@ async function mockDistributor(page: Page, listUnitPrice = LIST_PRICE) {
   return { orderCalls, quotes };
 }
 
-async function seedCart(page: Page, productId: string, qty: number) {
+async function seedCart(page: Page, ...lines: QuoteRequest[]) {
   await page.addInitScript(
-    ([id, quantity]) => {
-      localStorage.setItem("starvie-cart-v1", JSON.stringify([{ productId: id, qty: quantity }]));
-    },
-    [productId, qty] as const,
+    (items) => localStorage.setItem("starvie-cart-v1", JSON.stringify(items)),
+    lines,
   );
+}
+
+async function openCart(page: Page) {
+  await page.getByRole("button", { name: /Abrir pedido/ }).first().click();
+  return page.getByRole("dialog", { name: "Pedido", exact: true });
+}
+
+async function openCheckout(page: Page, cart: Locator) {
+  await cart.getByRole("button", { name: "Finalizar pedido", exact: true }).click();
+  const checkout = page.getByRole("dialog", { name: "Finalizar pedido", exact: true });
+  await expect(checkout.getByText(/^Pedido de distribuidor: el importe final/)).toHaveCount(0);
+  return checkout;
+}
+
+async function expectAmountsOnOneLine(amounts: Locator) {
+  const fits = await amounts.evaluateAll(elements => elements.map(element => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const rects = Array.from(range.getClientRects()).filter(rect => rect.width > 0);
+    const panel = element.closest(".checkout-summary")!.getBoundingClientRect();
+    return rects.length > 0 && rects.every(rect =>
+      Math.abs(rect.bottom - rects[0].bottom) < 1 && rect.left >= panel.left && rect.right <= panel.right + 1,
+    );
+  }));
+  expect(fits.length).toBeGreaterThan(0);
+  expect(fits).not.toContain(false);
 }
 
 test.describe("Refinamiento de distribuidores", () => {
@@ -144,7 +180,7 @@ test.describe("Refinamiento de distribuidores", () => {
 
   test("el carrito muestra el subtotal cotizado por el servidor, no el de lista", async ({ page }) => {
     const { orderCalls } = await mockDistributor(page);
-    await seedCart(page, "eternal", 5);
+    await seedCart(page, { productId: "eternal", qty: 5 });
     await page.goto("/");
     await page.getByRole("button", { name: /Abrir pedido/ }).first().click();
     const drawer = page.getByRole("dialog", { name: "Pedido" });
@@ -169,8 +205,8 @@ test.describe("Refinamiento de distribuidores", () => {
     if (!product || product.precio == null || product.precio <= 0) {
       throw new Error("Eternal debe tener un precio de lista para comprobar la cotización");
     }
-    const { orderCalls, quotes } = await mockDistributor(page, product.precio);
-    await seedCart(page, productId, 5);
+    const { orderCalls, quotes } = await mockDistributor(page, { listUnitPrice: product.precio });
+    await seedCart(page, { productId, qty: 5 });
     await page.goto("/");
     await page.getByRole("button", { name: "Ir a una página" }).click();
     await page.locator("#page-number").fill("15");
@@ -205,6 +241,89 @@ test.describe("Refinamiento de distribuidores", () => {
     await expect.poll(() => quotes).toContainEqual({ productId, qty: 5 });
     await expect(drawer.locator(".cart-line").first()).toContainText("Distribuidor $ 297.600,00 c/u");
     /* Ningún pedido: sólo lecturas. */
+    expect(orderCalls).toEqual([]);
+  });
+
+  test("todas las cotizaciones confirmadas muestran el total y los importes en una línea", async ({ page, isMobile }) => {
+    if (isMobile) await page.setViewportSize({ width: 320, height: 740 });
+    const { orderCalls } = await mockDistributor(page);
+    await seedCart(page, { productId: "eternal", qty: 100 }, { productId: "raptor+", qty: 200 });
+    await page.goto("/");
+    const cart = await openCart(page);
+    await expect(cart.locator(".cart-total--distributor strong")).toHaveText("$ 89.280.000,00");
+    const checkout = await openCheckout(page, cart);
+    await expect(checkout.locator(".checkout-total--distributor strong")).toHaveText("89.280.000,00 $");
+    await expect(checkout.locator(".checkout-line-subtotal")).toHaveCount(2);
+    await expect(checkout.locator(".checkout-distributor-amount")).toHaveText(["29.760.000,00 $", "59.520.000,00 $"]);
+    await expect(checkout.locator(".checkout-total strong")).toHaveText(["111.600.000,00 $", "89.280.000,00 $"]);
+    await expectAmountsOnOneLine(checkout.locator(".checkout-line-subtotal, .checkout-distributor-amount, .checkout-total strong"));
+    expect(orderCalls).toEqual([]);
+  });
+
+  test("una cotización sin precio junto a otra confirmada muestra el subtotal y marca la línea pendiente", async ({ page }) => {
+    const { orderCalls, quotes } = await mockDistributor(page);
+    await seedCart(page, { productId: "eternal", qty: 2 }, { productId: "power balance", qty: 3 });
+    await page.goto("/");
+    const cart = await openCart(page);
+    await expect(cart.locator(".cart-total--subtotal strong")).toHaveText("$ 595.200,00");
+    await expect(cart.locator(".cart-line").filter({ hasText: "Power Balance" })).toContainText("Precio pendiente");
+    await expect(cart).not.toContainText(/Consultando|Total distribuidor/);
+    expect(quotes).toContainEqual({ productId: "power balance", qty: 3 });
+
+    const checkout = await openCheckout(page, cart);
+    await expect(checkout.locator(".checkout-total--subtotal strong")).toHaveText("595.200,00 $");
+    await expect(checkout.locator(".checkout-line").filter({ hasText: "Power Balance" })).toContainText("Precio pendiente");
+    await expect(checkout).not.toContainText(/Consultando|Total distribuidor/);
+    await expectAmountsOnOneLine(checkout.locator(".checkout-distributor-amount, .checkout-total--subtotal strong"));
+    expect(orderCalls).toEqual([]);
+  });
+
+  test("todas las cotizaciones pendientes se resuelven sin importes ni carga permanente", async ({ page }) => {
+    const { orderCalls } = await mockDistributor(page, { pendingProducts: new Set(["power balance", "eternal"]) });
+    await seedCart(page, { productId: "power balance", qty: 2 }, { productId: "eternal", qty: 1 });
+    await page.goto("/");
+    const cart = await openCart(page);
+    await expect(cart.getByText("Precio pendiente", { exact: true })).toHaveCount(2);
+    await expect(cart).toContainText("Importe pendiente de confirmación");
+    await expect(cart).not.toContainText(/\$|Consultando|Total distribuidor/);
+    const checkout = await openCheckout(page, cart);
+    await expect(checkout.getByText("Precio pendiente", { exact: true })).toHaveCount(2);
+    await expect(checkout).toContainText("Importe pendiente de confirmación");
+    await expect(checkout).not.toContainText(/\$|Consultando|Total distribuidor/);
+    expect(orderCalls).toEqual([]);
+  });
+
+  test("al cambiar cantidades conserva el importe de las otras líneas hasta que llega la nueva cotización", async ({ page }) => {
+    let releaseQuote!: () => void;
+    const delayedQuote = new Promise<void>(resolve => { releaseQuote = resolve; });
+    const { orderCalls, quotes } = await mockDistributor(page, {
+      beforeQuote: async ({ productId, qty }) => {
+        if (productId === "eternal" && qty === 3) await delayedQuote;
+      },
+    });
+    await seedCart(page, { productId: "eternal", qty: 2 }, { productId: "raptor+", qty: 1 });
+    await page.goto("/");
+    const cart = await openCart(page);
+    const total = cart.locator(".cart-total--distributor strong");
+    await expect(total).toHaveText("$ 892.800,00");
+    const line = cart.locator(".cart-line").filter({ hasText: "Eternal" });
+    const checkout = page.getByRole("dialog", { name: "Finalizar pedido", exact: true });
+    try {
+      await line.getByRole("button", { name: "Agregar una unidad" }).click();
+      await expect.poll(() => quotes).toContainEqual({ productId: "eternal", qty: 3 });
+      await expect(line).toContainText("Consultando precio…");
+      await expect(line).not.toContainText("595.200,00");
+      await expect(total).toHaveCount(0);
+      await expect(cart.locator(".cart-total--subtotal strong")).toHaveText("$ 297.600,00");
+      await openCheckout(page, cart);
+      await expect(checkout).toContainText("Consultando precio…");
+      await expect(checkout.locator(".checkout-total--subtotal strong")).toHaveText("297.600,00 $");
+    } finally {
+      releaseQuote();
+    }
+    await expect(checkout.locator(".checkout-total--distributor strong")).toHaveText("1.190.400,00 $");
+    await expect(checkout).not.toContainText("Consultando");
+    await expect(checkout.locator(".checkout-distributor-amount")).toHaveText(["892.800,00 $", "297.600,00 $"]);
     expect(orderCalls).toEqual([]);
   });
 });

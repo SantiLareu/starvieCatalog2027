@@ -251,7 +251,7 @@ describe("CartDrawer · subtotal distribuidor (S2)", () => {
     const drawer = screen.getByRole("dialog", { name: "Pedido" });
     const line = document.querySelector(".cart-line") as HTMLElement;
     expect(line).not.toHaveTextContent("$ 1.488.000,00");
-    expect(drawer).toHaveTextContent("No disponible");
+    expect(drawer).toHaveTextContent("Cotización no disponible");
   });
 
   it("una cotización de otra cantidad no se aplica a la línea", () => {
@@ -296,7 +296,8 @@ describe("CartDrawer · subtotal distribuidor (S2)", () => {
     expect(drawer).not.toHaveTextContent("Distribuidor");
   });
 
-  it("un producto sin precio no inventa una espera de cotización", () => {    mockCommerce({
+  it("cotiza un producto sin precio público y termina en pendiente cuando el servidor devuelve null", () => {
+    mockCommerce({
       presented: [
         {
           line: { productId: raptor.id, qty: 2 },
@@ -307,12 +308,20 @@ describe("CartDrawer · subtotal distribuidor (S2)", () => {
       units: 2,
       total: null,
     });
-    mockDistributor(true, { status: "idle" });
+    const { ensureQuote } = mockDistributor(true, {
+      status: "ready",
+      discountPercent: 20,
+      line: { productId: raptor.id, qty: 2, listUnitPrice: null, netUnitPrice: null, netSubtotal: null },
+    });
     render(<CartDrawer />);
+    expect(ensureQuote).toHaveBeenCalledWith(raptor.id, 2);
     const line = document.querySelector(".cart-line") as HTMLElement;
-    expect(line).not.toHaveTextContent("Distribuidor");
+    expect(line).toHaveTextContent("Precio pendiente");
     expect(line).not.toHaveTextContent("Consultando");
-    expect(line.querySelector(".cart-line-subtotal")).toBeNull();
+    expect(line).not.toHaveTextContent("$");
+    const drawer = screen.getByRole("dialog", { name: "Pedido" });
+    expect(drawer).toHaveTextContent("Importe pendiente de confirmación");
+    expect(drawer).not.toHaveTextContent("Total distribuidor");
   });
 
   it("una cotización de otro producto no se aplica a la línea", () => {
@@ -720,7 +729,7 @@ describe("CartDrawer · estados de precio del canal distribuidor", () => {
     },
   } satisfies DistributorQuoteState;
 
-  /** Una línea cotizada por el servidor y otra sin precio (sin cotización). */
+  /** Una cotización con importe y otra sin precio. */
   function mockMixed() {
     mockCommerce({
       presented: [
@@ -742,7 +751,12 @@ describe("CartDrawer · estados de precio del canal distribuidor", () => {
 
   it("con una línea autorizada y otra sin precio muestra el subtotal sólo con el importe autorizado", () => {
     mockMixed();
-    mockDistributor(true, quotedLine);
+    const { quoteFor, ensureQuote } = mockDistributor(true, quotedLine);
+    quoteFor.mockImplementation((id, qty) => id === raptor.id ? quotedLine : {
+      status: "ready",
+      discountPercent: 20,
+      line: { productId: id, qty, listUnitPrice: null, netUnitPrice: null, netSubtotal: null },
+    });
     render(<CartDrawer />);
     const drawer = screen.getByRole("dialog", { name: "Pedido" });
     const subtotal = document.querySelector(".cart-total--subtotal") as HTMLElement;
@@ -757,6 +771,10 @@ describe("CartDrawer · estados de precio del canal distribuidor", () => {
     expect(drawer).toHaveTextContent("Unidades en total: 5");
     /* El detalle por línea se conserva. */
     expect(drawer).toHaveTextContent("Distribuidor $ 297.600,00 c/u");
+    expect(ensureQuote).toHaveBeenCalledWith("sin-precio", 3);
+    expect(drawer).toHaveTextContent("Precio pendiente");
+    expect(drawer).not.toHaveTextContent("Consultando");
+    expect(drawer).not.toHaveTextContent("Total distribuidor");
   });
 
   it("sin ninguna línea autorizada indica que el importe está pendiente y conserva el estado de cotización", () => {

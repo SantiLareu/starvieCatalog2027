@@ -9,9 +9,7 @@ import { hasPrice } from "./productEligibility";
 import { useOptionalDistributor } from "./distributor/DistributorContext";
 import { submitDistributorOrder } from "./distributor/client";
 import {
-  distributorLinePendingLabel,
   distributorLinePricing,
-  distributorPendingLabel,
   discountBadgeLabel,
   formatAmountWithSymbol,
   roundToCents,
@@ -79,8 +77,8 @@ export function CartDrawer() {
   const quoteEpoch = distributor?.quoteEpoch;
   useEffect(() => {
     if (!cartOpen || !isDistributor || !distributor) return;
-    for (const { line, product } of presented) {
-      if (hasPrice(product)) distributor.ensureQuote(line.productId, line.qty);
+    for (const { line } of presented) {
+      distributor.ensureQuote(line.productId, line.qty);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cartOpen, isDistributor, presented, quoteEpoch]);
@@ -101,14 +99,18 @@ export function CartDrawer() {
     return map;
   }, [isDistributor, distributor, presented]);
 
-  const distributorNetByProduct = useMemo(() => {
-    const map: Record<string, number | null> = {};
-    if (!isDistributor) return map;
+  const { net: distributorNetByProduct, pending: distributorPendingByProduct } = useMemo(() => {
+    const net: Record<string, number | null> = {};
+    const pending: Record<string, string> = {};
+    if (!isDistributor) return { net, pending };
     for (const { line } of presented) {
       const pricing = distributorPricing[line.productId];
-      map[line.productId] = pricing?.kind === "ready" ? pricing.netSubtotal : null;
+      net[line.productId] = pricing?.kind === "ready" ? pricing.netSubtotal : null;
+      if (pricing?.kind === "ready") continue;
+      pending[line.productId] = pricing?.kind === "loading" ? "Consultando precio…"
+        : pricing?.kind === "unavailable" ? "Cotización no disponible" : "Precio pendiente";
     }
-    return map;
+    return { net, pending };
   }, [isDistributor, presented, distributorPricing]);
 
   /* Precio de LISTA por línea en el canal DISTRIBUIDOR: lo autoriza el
@@ -175,25 +177,8 @@ export function CartDrawer() {
     return map;
   }, [presented, distributorListPricing]);
 
-  const distributorTotal = useMemo<number | null>(() => {
-    if (!isDistributor || presented.length === 0) return null;
-    let sum = 0;
-    for (const { line } of presented) {
-      const pricing = distributorPricing[line.productId];
-      if (!pricing || pricing.kind !== "ready") return null;
-      sum += pricing.netSubtotal;
-    }
-    return sum;
-  }, [isDistributor, presented, distributorPricing]);
-
-  // Rótulo del total mientras alguna línea no tiene importe: el fallo de
-  // cotización se informa, nunca se disfraza de precio lista.
-  const distributorTotalLabel = useMemo(() => {
-    const kinds = presented.map(({ line }) => distributorPricing[line.productId]?.kind);
-    if (kinds.some(kind => kind === "unavailable")) return distributorPendingLabel("unavailable");
-    if (kinds.some(kind => kind === "loading")) return distributorPendingLabel("loading");
-    return distributorPendingLabel("pending");
-  }, [presented, distributorPricing]);
+  const distributorTotal = distributorAuthorized.authorized > 0 && distributorAuthorized.pending === 0
+    ? distributorAuthorized.sum : null;
 
   /* Unidades del pedido: la suma de las cantidades de las líneas que se
      muestran (nada más). */
@@ -326,21 +311,9 @@ export function CartDrawer() {
                       {listUnitPrice != null ? <span className="cart-line-price">
                         {isDistributor ? "Precio lista " : ""}{money(listUnitPrice)} c/u
                       </span> : null}
-                      {isDistributor && hasPrice(product) ? (() => {
-                        if (!pricing) return null;
-                        if (pricing.kind === "ready") {
-                          return <span className="cart-line-distributor">
-                            Distribuidor {money(pricing.netUnitPrice)} c/u
-                          </span>;
-                        }
-                        if (pricing.kind === "pending") {
-                          return <span className="cart-line-distributor">Distribuidor a confirmar</span>;
-                        }
-                        if (pricing.kind === "unavailable") {
-                          return <span className="cart-line-distributor">Precio distribuidor no disponible</span>;
-                        }
-                        return <span className="cart-line-distributor">Consultando precio distribuidor…</span>;
-                      })() : null}
+                      {isDistributor && pricing?.kind === "ready" ? (
+                        <span className="cart-line-distributor">Distribuidor {money(pricing.netUnitPrice)} c/u</span>
+                      ) : null}
                     </div>
                     <div className={`cart-line-controls${isDistributor ? " cart-line-controls--distributor" : ""}`}>
                       <div
@@ -367,18 +340,16 @@ export function CartDrawer() {
                       {isDistributor ? (
                         // El subtotal de la línea es el precio unitario cotizado
                         // por la cantidad exacta: nunca el precio lista.
-                        hasPrice(product) ? (
-                          <span className="cart-line-subtotal cart-line-subtotal--distributor">
-                            <small className="cart-line-subtotal-label">Subtotal</small>
-                            {pricing?.kind === "ready" ? (
-                              <strong>{money(pricing.netSubtotal)}</strong>
-                            ) : (
-                              <span className="cart-line-subtotal-pending">
-                                {pricing ? distributorLinePendingLabel(pricing) : distributorPendingLabel("loading")}
-                              </span>
-                            )}
-                          </span>
-                        ) : null
+                        <span className="cart-line-subtotal cart-line-subtotal--distributor">
+                          <small className="cart-line-subtotal-label">Subtotal</small>
+                          {pricing?.kind === "ready" ? (
+                            <strong>{money(pricing.netSubtotal)}</strong>
+                          ) : (
+                            <span className="cart-line-subtotal-pending">
+                              {distributorPendingByProduct[line.productId]}
+                            </span>
+                          )}
+                        </span>
                       ) : hasPrice(product) && subtotal != null ? <span className="cart-line-subtotal">
                         {formatPrice(subtotal)}
                       </span> : null}
@@ -429,21 +400,15 @@ export function CartDrawer() {
                       <p className="cart-total--pending">Importe pendiente de confirmación</p>
                     )
                   ) : null}
-                  <div className="cart-total cart-total--distributor">
+                  {distributorTotal != null ? <div className="cart-total cart-total--distributor">
                     <span>
                       Total distribuidor
                       {distributor?.discountPercent != null && distributor.discountConfirmed ? (
                         <em className="cart-distributor-badge">{discountBadgeLabel(distributor.discountPercent)}</em>
                       ) : null}
                     </span>
-                    {distributorTotal != null ? (
-                      <strong>{money(distributorTotal)}</strong>
-                    ) : (
-                      <strong className="cart-distributor-pending">
-                        {presented.length > 0 ? distributorTotalLabel : "—"}
-                      </strong>
-                    )}
-                  </div>
+                    <strong>{money(distributorTotal)}</strong>
+                  </div> : null}
                 </>
               ) : publicPricing.pending === 0 && total != null ? (
                 <div className="cart-total">
@@ -505,6 +470,7 @@ export function CartDrawer() {
         distributorDiscountConfirmed={distributor?.discountConfirmed ?? false}
         distributorTotal={distributorTotal}
         distributorNetByProduct={distributorNetByProduct}
+        distributorPendingByProduct={distributorPendingByProduct}
         /* Importes de LISTA del canal distribuidor: los autoriza el
            servidor (cotización vigente de cada línea y cantidad). */
         distributorListTotal={distributorListTotal}

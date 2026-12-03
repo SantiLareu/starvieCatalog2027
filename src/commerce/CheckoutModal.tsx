@@ -66,6 +66,8 @@ type CheckoutModalProps = {
   distributorTotal?: number | null;
   /** Subtotal neto del servidor por producto (para el resumen). */
   distributorNetByProduct?: Record<string, number | null>;
+  /** Estado visible de las líneas que todavía no tienen un importe neto. */
+  distributorPendingByProduct?: Record<string, string>;
   /**
    * Subtotal de LISTA del servidor por producto (canal distribuidor).
    *
@@ -140,6 +142,7 @@ export function CheckoutModal({
   distributorDiscountConfirmed = false,
   distributorTotal = null,
   distributorNetByProduct,
+  distributorPendingByProduct,
   distributorListByProduct,
   distributorListTotal = null,
   onDistributorSessionExpired,
@@ -797,7 +800,7 @@ export function CheckoutModal({
         </button>
 
         <div className="checkout-grid">
-          <div className="checkout-summary">
+          <div className={distributorMode ? "checkout-summary checkout-summary--distributor" : "checkout-summary"}>
             <h2 id="checkout-title">Finalizar pedido</h2>
             <h3 className="checkout-subtitle">Resumen del pedido</h3>
             <ul className="checkout-lines">
@@ -811,10 +814,15 @@ export function CheckoutModal({
                     {distributorMode ? (
                       distributorNetByProduct?.[line.productId] != null ? (
                         <span className="checkout-line-distributor">
-                          Distribuidor {formatPrice(distributorNetByProduct[line.productId] as number)}
+                          Distribuidor{" "}
+                          <span className="checkout-distributor-amount">
+                            {formatPrice(distributorNetByProduct[line.productId] as number)}
+                          </span>
                         </span>
                       ) : (
-                        <span className="checkout-line-distributor">Distribuidor a confirmar</span>
+                        <span className="checkout-line-distributor">
+                          {distributorPendingByProduct?.[line.productId] ?? "Precio pendiente"}
+                        </span>
                       )
                     ) : null}
                   </div>
@@ -862,23 +870,15 @@ export function CheckoutModal({
                     <p className="checkout-total--pending">Importe pendiente de confirmación</p>
                   )
                 ) : null}
-                <p className="checkout-total checkout-total--distributor">
+                {distributorTotal != null ? <p className="checkout-total checkout-total--distributor">
                   <span>
                     Total distribuidor
                     {distributorDiscountPercent != null && distributorDiscountConfirmed
                       ? ` · ${distributorDiscountPercent}% de descuento`
                       : ""}
                   </span>{" "}
-                  <strong>
-                    {distributorTotal != null ? formatPrice(distributorTotal) : "A confirmar"}
-                  </strong>
-                </p>
-                <p className="checkout-distributor-note" role="status">
-                  Pedido de distribuidor: el importe final lo calcula y valida el
-                  servidor al procesarlo. Si tu sesión vence, volvé a ingresar
-                  desde Distribuidores: el pedido anterior conserva su referencia
-                  y podés consultarla con RealStep.
-                </p>
+                  <strong>{formatPrice(distributorTotal)}</strong>
+                </p> : null}
               </>
             ) : publicPricing.pending === 0 && presented.length > 0 && total != null ? <p className="checkout-total">
               <span>Total</span> <strong>{formatPrice(total)}</strong>
