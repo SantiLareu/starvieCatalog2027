@@ -302,7 +302,7 @@ export function CartDrawer() {
                 <strong className="cart-units__value">{presentedUnits}</strong>
               </p>
               {isDistributor ? (
-                <DistributorPricingSummary presented={presented} listByProduct={distributorListByProduct} netByProduct={distributorNetByProduct} />
+                <DistributorPricingSummary compact presented={presented} listByProduct={distributorListByProduct} netByProduct={distributorNetByProduct} />
               ) : publicPricing.pending === 0 && total != null ? (
                 <div className="cart-total">
                   <span>Total</span>
@@ -326,11 +326,6 @@ export function CartDrawer() {
                 /* Ninguna línea tiene precio: no hay importe que mostrar. */
                 <p className="cart-total--pending">Importe pendiente de confirmación</p>
               )}
-              {isDistributor ? (
-                <p className="future-note">
-                  Importes cotizados por el servidor. El total final se confirma al procesar el pedido.
-                </p>
-              ) : null}
               <button
                 className="order-button is-active"
                 type="button"
@@ -341,9 +336,11 @@ export function CartDrawer() {
               <button className="cart-clear" type="button" onClick={clearCart}>
                 Vaciar pedido
               </button>
-              <p className="future-note">
-                Precios y disponibilidad vigentes del catálogo.
-              </p>
+              {!isDistributor ? (
+                <p className="future-note">
+                  Precios y disponibilidad vigentes del catálogo.
+                </p>
+              ) : null}
             </footer>
           </>
         )}

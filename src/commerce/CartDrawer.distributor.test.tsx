@@ -283,7 +283,7 @@ describe("CartDrawer · subtotal distribuidor (S2)", () => {
     render(<CartDrawer />);
     const drawer = screen.getByRole("dialog", { name: "Pedido" });
     expect(drawer).toHaveTextContent("Subtotal de lista");
-    expect(drawer).toHaveTextContent("Subtotales del pedido");
+    expect(drawer.querySelector('[data-pricing-state="full"]')).toBeVisible();
     // El total lista conserva su importe; el distribuidor, el cotizado.
     expect(drawer).toHaveTextContent("$ 1.860.000,00");
     expect(screen.getAllByText("$ 1.488.000,00").length).toBeGreaterThanOrEqual(2);
@@ -322,8 +322,8 @@ describe("CartDrawer · subtotal distribuidor (S2)", () => {
     expect(line).not.toHaveTextContent("Consultando");
     expect(line).not.toHaveTextContent("$");
     const drawer = screen.getByRole("dialog", { name: "Pedido" });
-    expect(drawer).toHaveTextContent("Importe pendiente de confirmación");
-    expect(drawer).not.toHaveTextContent("Subtotales del pedido");
+    expect(drawer.querySelector('[data-pricing-state="pending"]')).toHaveTextContent("Subtotal distribuidor Pendiente de confirmación");
+    expect(drawer.querySelector('[data-pricing-state="full"]')).toBeNull();
   });
 
   it("una cotización de otro producto no se aplica a la línea", () => {
@@ -758,12 +758,14 @@ describe("CartDrawer · estados de precio del canal distribuidor", () => {
     });
     render(<CartDrawer />);
     const drawer = screen.getByRole("dialog", { name: "Pedido" });
-    const subtotal = drawer.querySelector('[data-pricing-state="partial"]');
-    expect(subtotal).toHaveTextContent("Subtotal de productos cotizados");
+    const footer = drawer.querySelector(".cart-footer");
+    const subtotal = footer?.querySelector('[data-pricing-state="partial"]');
     expect(subtotal?.querySelector(".distributor-ledger__list")).toHaveTextContent("Subtotal de lista $ 744.000,00");
     expect(subtotal?.querySelector(".distributor-ledger__net")).toHaveTextContent("Subtotal distribuidor $ 595.200,00");
-    expect(subtotal).toHaveTextContent("No incluido en el subtotal");
-    expect(subtotal).toHaveTextContent("Sin Precio");
+    expect(footer).not.toHaveTextContent(/productos cotizados|no incluye precios pendientes|no es el total definitivo|no incluido en el subtotal|sin precio × 3|importes cotizados por el servidor|precios y disponibilidad/i);
+    expect(footer?.querySelector("h3, h4, .future-note, .distributor-pricing-summary__excluded")).toBeNull();
+    expect(screen.getByRole("button", { name: "Finalizar pedido" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Vaciar pedido" })).toBeVisible();
     /* La línea sin precio sigue contando para las unidades. */
     expect(drawer).toHaveTextContent("Unidades en total: 5");
     /* El detalle por línea se conserva. */
@@ -771,7 +773,7 @@ describe("CartDrawer · estados de precio del canal distribuidor", () => {
     expect(ensureQuote).toHaveBeenCalledWith("sin-precio", 3);
     expect(drawer).toHaveTextContent("Precio pendiente");
     expect(drawer).not.toHaveTextContent("Consultando");
-    expect(drawer).not.toHaveTextContent("Subtotales del pedido");
+    expect(drawer.querySelector('[data-pricing-state="full"]')).toBeNull();
   });
 
   it("sin ninguna línea autorizada indica que el importe está pendiente y conserva el estado de cotización", () => {
@@ -789,7 +791,7 @@ describe("CartDrawer · estados de precio del canal distribuidor", () => {
     mockDistributor(true, { status: "loading" });
     render(<CartDrawer />);
     const drawer = screen.getByRole("dialog", { name: "Pedido" });
-    expect(drawer).toHaveTextContent("Importe pendiente de confirmación");
+    expect(drawer.querySelector('[data-pricing-state="pending"]')).toHaveTextContent("Subtotal distribuidor Pendiente de confirmación");
     /* Pendiente de confirmación no es un importe: no hay ningún $ nuevo. */
     expect(drawer.querySelector('[data-pricing-state="partial"]')).toBeNull();
     /* El estado de cotización sigue visible (distinción existente). */
@@ -812,10 +814,10 @@ describe("CartDrawer · estados de precio del canal distribuidor", () => {
     mockDistributor(true, quotedLine);
     render(<CartDrawer />);
     const drawer = screen.getByRole("dialog", { name: "Pedido" });
-    expect(drawer).toHaveTextContent("Subtotales del pedido");
+    expect(drawer.querySelector('[data-pricing-state="full"]')).toBeVisible();
     expect(drawer).toHaveTextContent("$ 595.200,00");
     expect(drawer).not.toHaveTextContent("Subtotal de productos cotizados");
-    expect(drawer).not.toHaveTextContent("Importe pendiente de confirmación");
+    expect(drawer.querySelector('[data-pricing-state="pending"]')).toBeNull();
     expect(drawer.querySelector('[data-pricing-state="partial"]')).toBeNull();
   });
 });
