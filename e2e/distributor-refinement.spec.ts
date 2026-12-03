@@ -3,8 +3,7 @@ import { expect, test, type Locator, type Page, type Route } from "@playwright/t
 /**
  * Refinamiento visual de distribuidores (S1/S2/S3/S5):
  * - el header no muestra porcentajes y separa "Salir" del carrito;
- * - el carrito muestra el subtotal DISTRIBUIDOR (precio unitario cotizado ×
- *   cantidad), nunca el subtotal de lista;
+ * - el carrito separa la lista y el neto de la cotización, sin precios públicos;
  * - la ficha del producto y el carrito muestran el precio DISTRIBUIDOR
  *   cotizado por el servidor.
  *
@@ -61,6 +60,11 @@ async function mockDistributor(page: Page, {
     orderCalls.push(url.pathname);
     await route.abort();
   });
+  // Los casos visuales nunca envían el formulario, pero montan el widget.
+  await page.route("https://challenges.cloudflare.com/turnstile/v0/api.js*", route => route.fulfill({
+    contentType: "application/javascript",
+    body: 'window.turnstile = { render: () => "mock-widget", remove: () => {}, reset: () => {} };',
+  }));
   // Ningún pedido, ni público ni de distribuidores.
   await page.route("**/api/orders", async (route) => {
     orderCalls.push(route.request().url());
@@ -151,13 +155,24 @@ async function expectAmountsOnOneLine(amounts: Locator) {
     const range = document.createRange();
     range.selectNodeContents(element);
     const rects = Array.from(range.getClientRects()).filter(rect => rect.width > 0);
-    const panel = element.closest(".checkout-summary")!.getBoundingClientRect();
+    const panel = element.closest(".checkout-summary, .cart-drawer")!.getBoundingClientRect();
     return rects.length > 0 && rects.every(rect =>
       Math.abs(rect.bottom - rects[0].bottom) < 1 && rect.left >= panel.left && rect.right <= panel.right + 1,
     );
   }));
   expect(fits.length).toBeGreaterThan(0);
   expect(fits).not.toContain(false);
+}
+
+async function expectEditorialLedger(summary: Locator) {
+  const list = summary.locator(".distributor-ledger__list .distributor-ledger__amount");
+  const net = summary.locator(".distributor-ledger__net .distributor-ledger__amount");
+  await expect(list).toHaveCSS("color", "rgb(182, 185, 191)");
+  await expect(net).toHaveCSS("color", "rgb(240, 164, 156)");
+  await expect(summary.locator(".distributor-ledger__net")).toHaveCSS("border-top-width", "1px");
+  const fontSize = (locator: Locator) => locator.evaluate(element => parseFloat(getComputedStyle(element).fontSize));
+  expect(await fontSize(net)).toBeGreaterThan(await fontSize(list));
+  await expect(summary).not.toContainText(/%|descuento/i);
 }
 
 test.describe("Refinamiento de distribuidores", () => {
@@ -178,7 +193,7 @@ test.describe("Refinamiento de distribuidores", () => {
     expect(logoutBox!.x + logoutBox!.width).toBeLessThanOrEqual(cartBox!.x);
   });
 
-  test("el carrito muestra el subtotal cotizado por el servidor, no el de lista", async ({ page }) => {
+  test("el carrito separa el subtotal de lista del neto cotizado por el servidor", async ({ page }) => {
     const { orderCalls } = await mockDistributor(page);
     await seedCart(page, { productId: "eternal", qty: 5 });
     await page.goto("/");
@@ -188,10 +203,9 @@ test.describe("Refinamiento de distribuidores", () => {
     const line = drawer.locator(".cart-line").first();
     // 5 × 297.600 = 1.488.000 (el precio lista daría 1.860.000).
     await expect(line).toContainText("$ 1.488.000,00");
-    await expect(line).not.toContainText("1.860.000");
+    await expect(line.locator(".distributor-ledger__list dd")).toHaveText("$ 1.860.000,00");
     await expect(line).toContainText("Distribuidor $ 297.600,00 c/u");
-    await expect(drawer).toContainText("Total lista");
-    await expect(drawer).toContainText("Total distribuidor");
+    await expect(drawer.getByRole("region", { name: "Subtotales del pedido" })).toBeVisible();
     expect(orderCalls).toEqual([]);
   });
 
@@ -244,52 +258,68 @@ test.describe("Refinamiento de distribuidores", () => {
     expect(orderCalls).toEqual([]);
   });
 
-  test("todas las cotizaciones confirmadas muestran el total y los importes en una línea", async ({ page, isMobile }) => {
+  test("todas las cotizaciones muestran el ledger editorial sin partir ni recortar los importes", async ({ page, isMobile }, testInfo) => {
     if (isMobile) await page.setViewportSize({ width: 320, height: 740 });
     const { orderCalls } = await mockDistributor(page);
     await seedCart(page, { productId: "eternal", qty: 100 }, { productId: "raptor+", qty: 200 });
     await page.goto("/");
     const cart = await openCart(page);
-    await expect(cart.locator(".cart-total--distributor strong")).toHaveText("$ 89.280.000,00");
+    const cartSummary = cart.getByRole("region", { name: "Subtotales del pedido" });
+    await expect(cartSummary.locator("dd")).toHaveText(["$ 111.600.000,00", "$ 89.280.000,00"]);
+    await expectAmountsOnOneLine(cart.locator(".distributor-ledger__amount"));
+    await expectEditorialLedger(cartSummary);
+    await expect(cart).toHaveCSS("background-color", "rgb(17, 18, 20)");
+    await cart.screenshot({ path: testInfo.outputPath("carrito.png"), animations: "disabled" });
     const checkout = await openCheckout(page, cart);
-    await expect(checkout.locator(".checkout-total--distributor strong")).toHaveText("89.280.000,00 $");
-    await expect(checkout.locator(".checkout-line-subtotal")).toHaveCount(2);
-    await expect(checkout.locator(".checkout-distributor-amount")).toHaveText(["29.760.000,00 $", "59.520.000,00 $"]);
-    await expect(checkout.locator(".checkout-total strong")).toHaveText(["111.600.000,00 $", "89.280.000,00 $"]);
-    await expectAmountsOnOneLine(checkout.locator(".checkout-line-subtotal, .checkout-distributor-amount, .checkout-total strong"));
+    const checkoutSummary = checkout.getByRole("region", { name: "Subtotales del pedido" });
+    await expect(checkout.locator(".checkout-line .distributor-ledger__list dd")).toHaveText(["$ 37.200.000,00", "$ 74.400.000,00"]);
+    await expect(checkout.locator(".checkout-line .distributor-ledger__net dd")).toHaveText(["$ 29.760.000,00", "$ 59.520.000,00"]);
+    await expect(checkoutSummary.locator("dd")).toHaveText(["$ 111.600.000,00", "$ 89.280.000,00"]);
+    await expectEditorialLedger(checkoutSummary);
+    await expectAmountsOnOneLine(checkout.locator(".distributor-ledger__amount"));
+    await checkout.screenshot({ path: testInfo.outputPath("checkout.png"), animations: "disabled" });
     expect(orderCalls).toEqual([]);
   });
 
-  test("una cotización sin precio junto a otra confirmada muestra el subtotal y marca la línea pendiente", async ({ page }) => {
+  test("una cotización pendiente muestra los dos subtotales parciales y marca la exclusión", async ({ page }, testInfo) => {
     const { orderCalls, quotes } = await mockDistributor(page);
     await seedCart(page, { productId: "eternal", qty: 2 }, { productId: "power balance", qty: 3 });
     await page.goto("/");
     const cart = await openCart(page);
-    await expect(cart.locator(".cart-total--subtotal strong")).toHaveText("$ 595.200,00");
+    const cartSummary = cart.getByRole("region", { name: "Subtotal de productos cotizados" });
+    await expect(cartSummary.locator("dd")).toHaveText(["$ 744.000,00", "$ 595.200,00"]);
+    await expect(cartSummary).toContainText("No incluido en el subtotal");
+    await expect(cartSummary).toContainText("Power Balance × 3");
     await expect(cart.locator(".cart-line").filter({ hasText: "Power Balance" })).toContainText("Precio pendiente");
-    await expect(cart).not.toContainText(/Consultando|Total distribuidor/);
+    await expect(cart.getByRole("region", { name: "Subtotales del pedido" })).toHaveCount(0);
     expect(quotes).toContainEqual({ productId: "power balance", qty: 3 });
+    await cart.screenshot({ path: testInfo.outputPath("carrito-parcial.png"), animations: "disabled" });
 
     const checkout = await openCheckout(page, cart);
-    await expect(checkout.locator(".checkout-total--subtotal strong")).toHaveText("595.200,00 $");
+    const checkoutSummary = checkout.getByRole("region", { name: "Subtotal de productos cotizados" });
+    await expect(checkoutSummary.locator("dd")).toHaveText(["$ 744.000,00", "$ 595.200,00"]);
+    await expect(checkoutSummary).toContainText("Power Balance × 3");
     await expect(checkout.locator(".checkout-line").filter({ hasText: "Power Balance" })).toContainText("Precio pendiente");
-    await expect(checkout).not.toContainText(/Consultando|Total distribuidor/);
-    await expectAmountsOnOneLine(checkout.locator(".checkout-distributor-amount, .checkout-total--subtotal strong"));
+    await expect(checkout.getByRole("region", { name: "Subtotales del pedido" })).toHaveCount(0);
+    await expectAmountsOnOneLine(checkout.locator(".distributor-ledger__amount"));
+    await checkout.screenshot({ path: testInfo.outputPath("checkout-parcial.png"), animations: "disabled" });
     expect(orderCalls).toEqual([]);
   });
 
-  test("todas las cotizaciones pendientes se resuelven sin importes ni carga permanente", async ({ page }) => {
+  test("todas las cotizaciones pendientes se resuelven sin importes ni carga permanente", async ({ page }, testInfo) => {
     const { orderCalls } = await mockDistributor(page, { pendingProducts: new Set(["power balance", "eternal"]) });
     await seedCart(page, { productId: "power balance", qty: 2 }, { productId: "eternal", qty: 1 });
     await page.goto("/");
     const cart = await openCart(page);
     await expect(cart.getByText("Precio pendiente", { exact: true })).toHaveCount(2);
-    await expect(cart).toContainText("Importe pendiente de confirmación");
-    await expect(cart).not.toContainText(/\$|Consultando|Total distribuidor/);
+    await expect(cart.getByRole("region", { name: "Subtotales no disponibles" })).toContainText("Importe pendiente de confirmación");
+    await expect(cart).not.toContainText(/\$|Consultando/);
+    await cart.screenshot({ path: testInfo.outputPath("carrito-pendiente.png"), animations: "disabled" });
     const checkout = await openCheckout(page, cart);
     await expect(checkout.getByText("Precio pendiente", { exact: true })).toHaveCount(2);
-    await expect(checkout).toContainText("Importe pendiente de confirmación");
-    await expect(checkout).not.toContainText(/\$|Consultando|Total distribuidor/);
+    await expect(checkout.getByRole("region", { name: "Subtotales no disponibles" })).toContainText("Importe pendiente de confirmación");
+    await expect(checkout).not.toContainText(/\$|Consultando/);
+    await checkout.screenshot({ path: testInfo.outputPath("checkout-pendiente.png"), animations: "disabled" });
     expect(orderCalls).toEqual([]);
   });
 
@@ -304,7 +334,7 @@ test.describe("Refinamiento de distribuidores", () => {
     await seedCart(page, { productId: "eternal", qty: 2 }, { productId: "raptor+", qty: 1 });
     await page.goto("/");
     const cart = await openCart(page);
-    const total = cart.locator(".cart-total--distributor strong");
+    const total = cart.locator('[data-pricing-state="full"] .distributor-ledger__net dd');
     await expect(total).toHaveText("$ 892.800,00");
     const line = cart.locator(".cart-line").filter({ hasText: "Eternal" });
     const checkout = page.getByRole("dialog", { name: "Finalizar pedido", exact: true });
@@ -314,16 +344,16 @@ test.describe("Refinamiento de distribuidores", () => {
       await expect(line).toContainText("Consultando precio…");
       await expect(line).not.toContainText("595.200,00");
       await expect(total).toHaveCount(0);
-      await expect(cart.locator(".cart-total--subtotal strong")).toHaveText("$ 297.600,00");
+      await expect(cart.locator('[data-pricing-state="partial"] .distributor-ledger__net dd')).toHaveText("$ 297.600,00");
       await openCheckout(page, cart);
       await expect(checkout).toContainText("Consultando precio…");
-      await expect(checkout.locator(".checkout-total--subtotal strong")).toHaveText("297.600,00 $");
+      await expect(checkout.locator('[data-pricing-state="partial"] .distributor-ledger__net dd')).toHaveText("$ 297.600,00");
     } finally {
       releaseQuote();
     }
-    await expect(checkout.locator(".checkout-total--distributor strong")).toHaveText("1.190.400,00 $");
+    await expect(checkout.locator('[data-pricing-state="full"] .distributor-ledger__net dd')).toHaveText("$ 1.190.400,00");
     await expect(checkout).not.toContainText("Consultando");
-    await expect(checkout.locator(".checkout-distributor-amount")).toHaveText(["892.800,00 $", "297.600,00 $"]);
+    await expect(checkout.locator(".checkout-line .distributor-ledger__net dd")).toHaveText(["$ 892.800,00", "$ 297.600,00"]);
     expect(orderCalls).toEqual([]);
   });
 });

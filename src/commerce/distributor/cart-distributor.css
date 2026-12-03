@@ -1,127 +1,75 @@
-/* Importes distribuidor en carrito y checkout: acento de marca (rojo
-   StarVie), nunca dorado. Estos estilos sólo aplican con sesión.
-
-   El carrito se dibuja sobre la superficie clara (#f8f8f7) y el checkout
-   sobre la oscura (#141518): por eso el texto del carrito usa el rojo de
-   marca profundo (#b3261e, 6.1:1 sobre blanco) y el del checkout el acento
-   de marca (var(--accent), 4.7:1 sobre la superficie oscura). El dorado
-   editorial móvil (#e8b957) queda intacto: no es de distribuidores. */
-
-.cart-line-distributor {
-  color: #b3261e;
-  font-size: 0.84rem;
-  font-weight: 750;
+/* Distributor-only editorial treatment. The public drawer and checkout keep their existing skin. */
+.cart-drawer.cart-drawer--distributor,
+.checkout-modal.checkout-modal--distributor {
+  --ledger-list: #b6b9bf;
+  --ledger-net: #f0a49c;
+  --ledger-rule: rgba(255, 255, 255, .16);
+  background: #111214;
+  color: #f7f7f7;
 }
 
-/* Jerarquía de la línea: nombre, SKU, precio lista, precio distribuidor,
-   cantidad y subtotal. El subtotal lleva su rótulo para que el importe no
-   se confunda con el precio unitario.
-
-   El nombre, el SKU y el precio lista del carrito PÚBLICO los sigue
-  _styles.css_ (`.cart-line-info strong`, `.cart-line-info small`,
-   `.cart-line-price`): aquí no se redefinen, para no alterar un solo pixel
-   del catálogo público. */
-.cart-line-controls--distributor {
-  /* El importe y el botón pueden bajar de línea: sin solaparse a 320 px. */
-  flex-wrap: wrap;
-  row-gap: 8px;
-}
-.cart-line-subtotal--distributor {
-  display: grid;
-  justify-items: end;
-  gap: 1px;
-  text-align: right;
-}
-.cart-line-subtotal--distributor .cart-line-subtotal-label {
-  color: #777a80;
-  font-size: 0.6rem;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-.cart-line-subtotal--distributor strong {
-  color: #b3261e;
-  font-size: clamp(0.92rem, 4vw, 1rem);
-  font-weight: 780;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-}
-.cart-line-subtotal--distributor .cart-line-subtotal-pending {
-  color: #777a80;
-  font-size: 0.8rem;
-  font-weight: 650;
-  white-space: nowrap;
-}
-
-.cart-total--distributor {
-  border-top: 1px solid rgba(179, 38, 30, 0.24);
-  /* Rótulo (con distintivo) e importe se reacomodan: nada se pisa a 320 px. */
-  flex-wrap: wrap;
-  row-gap: 6px;
-}
-.cart-total--distributor > span {
-  display: grid;
-  gap: 4px;
-  justify-items: start;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.cart-total--distributor strong {
-  color: #b3261e;
-  flex: 0 0 auto;
-  margin-left: auto;
-  font-size: clamp(0.95rem, 4.4vw, 1.12rem);
-  white-space: nowrap;
-}
-.cart-total--distributor .cart-distributor-badge {
-  margin-left: 0;
-}
-.cart-distributor-badge {
-  margin-left: 8px;
-  padding: 2px 7px;
-  border: 1px solid rgba(179, 38, 30, 0.45);
-  border-radius: 999px;
-  color: #b3261e;
-  font-size: 0.62rem;
-  font-style: normal;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  vertical-align: middle;
-  white-space: nowrap;
-}
-
-/* Checkout (superficie oscura): el acento de marca se lee directamente. */
-.checkout-line-distributor {
-  display: block;
-  color: var(--accent);
-  font-size: 0.8rem;
-  font-weight: 700;
-}
-.checkout-line-distributor > .checkout-distributor-amount {
-  font: inherit;
+.cart-drawer.cart-drawer--distributor { color-scheme: dark; width: min(640px, 100vw); }
+.cart-drawer--distributor :is(.cart-header, .cart-line, .cart-footer) { border-color: var(--ledger-rule); }
+.cart-drawer--distributor .cart-footer { max-height: 65dvh; overflow: auto; }
+.cart-drawer--distributor .cart-lines { scrollbar-color: #777a80 #111214; }
+.cart-drawer--distributor :is(.cart-empty, .cart-header h2 span, .cart-line-info small, .cart-units__label, .future-note) { color: var(--ledger-list); }
+.cart-drawer--distributor .cart-units { background: transparent; border-color: var(--ledger-rule); }
+.cart-drawer--distributor .cart-units__value { color: inherit; }
+.cart-drawer--distributor :is(.cart-clear, .qty-selector button) {
   color: inherit;
-  white-space: nowrap;
+  background: transparent;
+  border-color: var(--ledger-rule);
 }
-.checkout-summary--distributor .checkout-line,
-.checkout-summary--distributor .checkout-total {
+.cart-drawer--distributor :is(.cart-line-remove, .cart-line-distributor) { color: var(--ledger-net); }
+.cart-line-distributor { font-size: .8rem; }
+.cart-line-controls--distributor { flex-wrap: wrap; gap: 8px 12px; }
+
+.distributor-line-identity { min-width: 0; align-items: center; }
+.distributor-line-identity:has(> img) { grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; }
+.distributor-ledger__photo { grid-row: 1 / span 3; display: block; object-fit: contain; }
+.distributor-ledger { min-width: 0; margin: 0; }
+.distributor-ledger > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
   flex-wrap: wrap;
-  row-gap: 4px;
+  gap: 4px 16px;
+  padding: 9px 0;
+  border-top: 1px solid var(--ledger-rule);
 }
-.checkout-summary--distributor .checkout-line-info,
-.checkout-summary--distributor .checkout-total > span {
-  flex: 1 1 0;
+.distributor-ledger dd { margin: 0 0 0 auto; }
+.distributor-ledger dt { font-size: .8rem; }
+.distributor-ledger__list { color: var(--ledger-list); }
+.distributor-ledger__net { color: var(--ledger-net); }
+.distributor-ledger__amount { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.distributor-ledger__net .distributor-ledger__amount { font-size: 1.25rem; font-weight: 600; }
+.distributor-ledger__pending { color: var(--ledger-list); font-size: .78rem; font-style: italic; }
+.cart-line > .distributor-ledger { margin-top: 10px; }
+
+.distributor-pricing-summary { min-width: 0; margin: 4px 0 12px; }
+.distributor-pricing-summary :is(h3, h4) { margin: 0; font-size: .75rem; letter-spacing: .14em; text-transform: uppercase; }
+.distributor-pricing-summary > p { margin: 6px 0 10px; color: var(--ledger-list); font-size: .82rem; }
+.distributor-pricing-summary .distributor-ledger { border-bottom: 1px solid var(--ledger-rule); }
+.distributor-pricing-summary .distributor-ledger__net .distributor-ledger__amount { font-size: clamp(1.45rem, 4vw, 2rem); }
+.distributor-pricing-summary__excluded { margin-top: 12px; padding-left: 12px; border-left: 1px dashed var(--ledger-rule); color: var(--ledger-list); }
+.distributor-pricing-summary__excluded ul { margin: 6px 0 0; padding: 0; list-style: none; font-size: .8rem; }
+
+.checkout-modal--distributor .checkout-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-areas: "title title" "form summary";
 }
-.checkout-summary--distributor .checkout-line-subtotal,
-.checkout-summary--distributor .checkout-total > strong {
-  margin-inline-start: auto;
-  white-space: nowrap;
-}
-.checkout-summary--distributor .checkout-total {
-  column-gap: 8px;
-}
-.checkout-total--distributor strong {
-  color: var(--accent);
+.checkout-distributor-title { grid-area: title; margin: 0; padding: 24px 28px 0; font-size: clamp(1.7rem, 4vw, 2.75rem); font-weight: 300; }
+.checkout-modal--distributor .checkout-form { grid-area: form; }
+.checkout-summary--distributor { grid-area: summary; border-right: 0; border-left: 1px solid var(--ledger-rule); }
+.checkout-summary--distributor .checkout-line { align-items: center; flex-wrap: wrap; border-color: var(--ledger-rule); }
+.checkout-summary--distributor .distributor-line-identity { flex: 1 1 135px; }
+.checkout-summary--distributor .checkout-line .distributor-ledger { flex: 1 1 170px; }
+.checkout-summary--distributor .checkout-line .distributor-ledger > div { padding: 3px 0; border-top: 0; gap: 2px 8px; }
+
+@media (max-width: 760px) {
+  .checkout-modal--distributor .checkout-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "summary" "form"; }
+  .checkout-distributor-title { padding-inline: 18px; }
+  .checkout-summary--distributor { border-left: 0; }
 }
 
 /* Panel de conciliación del canal DISTRIBUIDOR. Vive en la superficie

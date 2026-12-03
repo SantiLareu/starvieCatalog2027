@@ -152,7 +152,6 @@ describe("S4 · el checkout público y el de distribuidores son independientes",
         clearCart={vi.fn()}
         distributorMode
         distributorSessionFingerprint={FINGERPRINT}
-        distributorDiscountPercent={20}
         submitFn={submitFn}
       />,
     );
@@ -180,7 +179,6 @@ describe("S4 · el checkout público y el de distribuidores son independientes",
         clearCart={vi.fn()}
         distributorMode
         distributorSessionFingerprint={FINGERPRINT}
-        distributorDiscountPercent={20}
         submitFn={submitFn}
       />,
     );
@@ -220,7 +218,6 @@ describe("S4 · el checkout público y el de distribuidores son independientes",
         clearCart={vi.fn()}
         distributorMode
         distributorSessionFingerprint={FINGERPRINT}
-        distributorDiscountPercent={20}
         submitFn={submitFn}
       />,
     );
@@ -297,7 +294,6 @@ describe("S3 · recuperación del canal distribuidor", () => {
         clearCart={vi.fn()}
         distributorMode
         distributorSessionFingerprint={FINGERPRINT}
-        distributorDiscountPercent={20}
         submitFn={submitFn}
       />,
     );

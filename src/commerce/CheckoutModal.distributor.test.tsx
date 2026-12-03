@@ -76,15 +76,13 @@ describe("CheckoutModal · un 401 distribuidor nunca se reintenta como pedido p�
         clearCart={clearCart}
         distributorMode
         distributorSessionFingerprint={SESSION_PROOF}
-        distributorDiscountPercent={20}
-        distributorTotal={800}
         distributorNetByProduct={{ "raptor+": 800 }}
         onDistributorSessionExpired={onDistributorSessionExpired}
         submitFn={submitFn}
       />,
     );
 
-    expect(screen.getByText(/Total distribuidor/, { selector: "span" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Subtotales del pedido" })).toBeVisible();
     fillValidForm();
     fireEvent.click(screen.getByRole("button", { name: "Enviar pedido" }));
 
@@ -102,42 +100,6 @@ describe("CheckoutModal · un 401 distribuidor nunca se reintenta como pedido p�
     expect(second.idempotencyKey).not.toBe(first.idempotencyKey);
     expect(second.lines).toEqual(first.lines);
     expect(clearCart).not.toHaveBeenCalled();
-  });
-});
-
-describe("CheckoutModal · el descuento sólo se muestra cuando está confirmado (C1)", () => {
-  function renderCheckout(discountConfirmed?: boolean) {
-    return render(
-      <CheckoutModal
-        open
-        onClose={vi.fn()}
-        presented={presented}
-        total={1000}
-        clearCart={vi.fn()}
-        distributorMode
-        distributorSessionFingerprint={SESSION_PROOF}
-        distributorDiscountPercent={20}
-        distributorDiscountConfirmed={discountConfirmed}
-        distributorTotal={800}
-        distributorNetByProduct={{ "raptor+": 800 }}
-        submitFn={vi.fn(async () => ({ kind: "completed" as const, orderId: "o1" }))}
-      />,
-    );
-  }
-
-  function distributorTotalLabel(): HTMLElement {
-    return document.querySelector(".checkout-total--distributor span") as HTMLElement;
-  }
-
-  it("no muestra el porcentaje de descuento mientras no está confirmado", () => {
-    renderCheckout(false);
-    expect(distributorTotalLabel()).toHaveTextContent("Total distribuidor");
-    expect(distributorTotalLabel()).not.toHaveTextContent("20% de descuento");
-  });
-
-  it("muestra el porcentaje de descuento cuando la cotización lo confirma", () => {
-    renderCheckout(true);
-    expect(distributorTotalLabel()).toHaveTextContent("20% de descuento");
   });
 });
 
@@ -267,8 +229,6 @@ function renderDistributorCheckout(submitFn: ReturnType<typeof distributorSubmit
       clearCart={vi.fn()}
       distributorMode
       distributorSessionFingerprint={SESSION_PROOF}
-      distributorDiscountPercent={20}
-      distributorTotal={800}
       distributorNetByProduct={{ "raptor+": 800 }}
       submitFn={submitFn}
     />,
@@ -653,9 +613,6 @@ describe("CheckoutModal distribuidor · importes y unidades", () => {
         clearCart={vi.fn()}
         distributorMode
         distributorSessionFingerprint={SESSION_PROOF}
-        distributorDiscountPercent={20}
-        distributorDiscountConfirmed
-        distributorTotal={800}
         distributorNetByProduct={{ "raptor+": 800 }}
         submitFn={vi.fn(async () => ({ kind: "completed" as const, orderId: "o1" }))}
         {...overrides}
@@ -665,24 +622,23 @@ describe("CheckoutModal distribuidor · importes y unidades", () => {
 
   it("el total de lista y el importe por línea los autoriza el servidor", () => {
     renderDistributor({
-      distributorListTotal: 744000,
       distributorListByProduct: { "raptor+": 744000 },
     });
     const summary = document.querySelector(".checkout-summary") as HTMLElement;
-    expect(summary).toHaveTextContent("Total lista");
-    expect(summary).toHaveTextContent("744.000,00 $");
+    expect(summary).toHaveTextContent("Subtotal de lista $ 744.000,00");
+    expect(summary).toHaveTextContent("$ 744.000,00");
     /* El total del catálogo (cliente) no se presenta como importe. */
-    expect(summary).not.toHaveTextContent("1.000,00 $");
+    expect(summary).not.toHaveTextContent("$ 1.000,00");
   });
 
   it("sin importes de lista del servidor no muestra ningún precio de lista del cliente", () => {
     renderDistributor();
     const summary = document.querySelector(".checkout-summary") as HTMLElement;
     expect(summary).not.toHaveTextContent("Total lista");
-    expect(summary).not.toHaveTextContent("1.000,00 $");
-    expect(summary).not.toHaveTextContent("Lista");
+    expect(summary).not.toHaveTextContent("$ 1.000,00");
+    expect(summary).toHaveTextContent("Subtotal de lista Pendiente de confirmación");
     /* El importe autorizado por el servidor sí se conserva. */
-    expect(summary).toHaveTextContent("Distribuidor 800,00 $");
+    expect(summary).toHaveTextContent("Subtotal distribuidor $ 800,00");
   });
 
   it("muestra la cantidad total de unidades del pedido", () => {
@@ -693,9 +649,8 @@ describe("CheckoutModal distribuidor · importes y unidades", () => {
 });
 
 /* ══════════════════════════════════════════════════════════════════
- * Estados de precio del checkout DISTRIBUIDOR: el subtotal muestra SÓLO
- * los importes NETOS autorizados por el servidor para esa línea y esa
- * cantidad; nunca el precio de lista ni el del catálogo (cliente).
+ * Estados de precio del checkout DISTRIBUIDOR: sólo cotizaciones vigentes
+ * de lista y neto, nunca el precio público del catálogo.
  * ══════════════════════════════════════════════════════════════════ */
 describe("CheckoutModal distribuidor · estados de precio", () => {
   const otro: CommerceProduct = { ...product, id: "otro", nombre: "Otro", precio: null };
@@ -716,11 +671,7 @@ describe("CheckoutModal distribuidor · estados de precio", () => {
         clearCart={vi.fn()}
         distributorMode
         distributorSessionFingerprint={SESSION_PROOF}
-        distributorDiscountPercent={20}
-        distributorDiscountConfirmed
-        distributorTotal={null}
         distributorNetByProduct={{ "raptor+": 800 }}
-        distributorListTotal={null}
         distributorListByProduct={{ "raptor+": null }}
         submitFn={vi.fn(async () => ({ kind: "completed" as const, orderId: "o1" }))}
         {...overrides}
@@ -729,29 +680,29 @@ describe("CheckoutModal distribuidor · estados de precio", () => {
   }
 
   it("con una línea autorizada y otra sin precio muestra el subtotal sólo con el importe autorizado", () => {
-    renderDealer();
+    renderDealer({ distributorListByProduct: { "raptor+": 744000 } });
     const summary = document.querySelector(".checkout-summary") as HTMLElement;
-    const subtotal = document.querySelector(".checkout-total--subtotal") as HTMLElement;
-    expect(subtotal).toHaveTextContent("Subtotal con precios disponibles");
-    expect(subtotal).toHaveTextContent("800,00 $");
-    /* Nunca el precio del catálogo (1.000,00) ni el de lista. */
-    expect(subtotal).not.toHaveTextContent("1.000,00 $");
-    expect(summary).not.toHaveTextContent("1.000,00 $");
-    expect(summary).toHaveTextContent("No es el total definitivo");
+    const subtotal = summary.querySelector('[data-pricing-state="partial"]');
+    expect(subtotal).toHaveTextContent("Subtotal de productos cotizados");
+    expect(subtotal?.querySelector(".distributor-ledger__list")).toHaveTextContent("Subtotal de lista $ 744.000,00");
+    expect(subtotal?.querySelector(".distributor-ledger__net")).toHaveTextContent("Subtotal distribuidor $ 800,00");
+    expect(subtotal).toHaveTextContent("No incluido en el subtotal");
+    expect(subtotal).toHaveTextContent("Otro");
+    expect(summary).not.toHaveTextContent("$ 1.000,00");
     /* La línea sin precio sigue contando para las unidades. */
     expect(summary).toHaveTextContent("Unidades en total: 5");
     /* El detalle por línea se conserva. */
-    expect(summary).toHaveTextContent("Distribuidor 800,00 $");
+    expect(summary).toHaveTextContent("Subtotal distribuidor $ 800,00");
     expect(summary).toHaveTextContent("Precio pendiente");
-    expect(summary).not.toHaveTextContent("Total distribuidor");
+    expect(summary).not.toHaveTextContent("Subtotales del pedido");
   });
 
   it("sin ninguna línea autorizada indica que el importe está pendiente y conserva el estado del canal", () => {
     renderDealer({ distributorNetByProduct: { "raptor+": null } });
     const summary = document.querySelector(".checkout-summary") as HTMLElement;
     expect(summary).toHaveTextContent("Importe pendiente de confirmación");
-    expect(document.querySelector(".checkout-total--subtotal")).toBeNull();
-    expect(summary).not.toHaveTextContent("Total distribuidor");
+    expect(summary.querySelector('[data-pricing-state="partial"]')).toBeNull();
+    expect(summary).not.toHaveTextContent("Subtotales del pedido");
     expect(summary).not.toHaveTextContent("$");
     expect(screen.getAllByText("Precio pendiente", { exact: true })).toHaveLength(2);
     expect(summary).toHaveTextContent("Unidades en total: 5");
@@ -770,16 +721,14 @@ describe("CheckoutModal distribuidor · estados de precio", () => {
   it("con todas las líneas autorizadas conserva el total distribuidor completo", () => {
     renderDealer({
       presented: [{ line: { productId: "raptor+", qty: 2 }, product, subtotal: 1000 }],
-      distributorTotal: 800,
       distributorNetByProduct: { "raptor+": 800 },
-      distributorListTotal: 1000,
       distributorListByProduct: { "raptor+": 1000 },
     });
     const summary = document.querySelector(".checkout-summary") as HTMLElement;
-    expect(summary).toHaveTextContent("Total distribuidor");
-    expect(summary).toHaveTextContent("800,00 $");
-    expect(summary).not.toHaveTextContent("Subtotal con precios disponibles");
+    expect(summary).toHaveTextContent("Subtotales del pedido");
+    expect(summary).toHaveTextContent("$ 800,00");
+    expect(summary).not.toHaveTextContent("Subtotal de productos cotizados");
     expect(summary).not.toHaveTextContent("Importe pendiente de confirmación");
-    expect(document.querySelector(".checkout-total--subtotal")).toBeNull();
+    expect(summary.querySelector('[data-pricing-state="partial"]')).toBeNull();
   });
 });

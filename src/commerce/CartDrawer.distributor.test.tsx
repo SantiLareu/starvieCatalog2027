@@ -220,7 +220,8 @@ describe("CartDrawer · subtotal distribuidor (S2)", () => {
     const line = document.querySelector(".cart-line") as HTMLElement;
     // 5 × 297.600 = 1.488.000 (el precio lista daría 1.860.000).
     expect(line).toHaveTextContent("$ 1.488.000,00");
-    expect(line).not.toHaveTextContent("1.860.000");
+    expect(line.querySelector(".distributor-ledger__list")).toHaveTextContent("$ 1.860.000,00");
+    expect(line.querySelector(".distributor-ledger__net")).not.toHaveTextContent("1.860.000");
     expect(drawer).toHaveTextContent("$ 1.488.000,00");
   });
 
@@ -239,7 +240,8 @@ describe("CartDrawer · subtotal distribuidor (S2)", () => {
     render(<CartDrawer />);
     const drawer = screen.getByRole("dialog", { name: "Pedido" });
     const line = document.querySelector(".cart-line") as HTMLElement;
-    expect(line).not.toHaveTextContent("1.860.000");
+    expect(line.querySelector(".distributor-ledger__list")).not.toHaveTextContent("$");
+    expect(line.querySelector(".distributor-ledger__net")).not.toHaveTextContent("1.860.000");
     expect(line).not.toHaveTextContent("$ 1.488.000,00");
     expect(drawer).toHaveTextContent("Consultando");
   });
@@ -280,8 +282,8 @@ describe("CartDrawer · subtotal distribuidor (S2)", () => {
     mockDistributor(true, quoted);
     render(<CartDrawer />);
     const drawer = screen.getByRole("dialog", { name: "Pedido" });
-    expect(drawer).toHaveTextContent("Total lista");
-    expect(drawer).toHaveTextContent("Total distribuidor");
+    expect(drawer).toHaveTextContent("Subtotal de lista");
+    expect(drawer).toHaveTextContent("Subtotales del pedido");
     // El total lista conserva su importe; el distribuidor, el cotizado.
     expect(drawer).toHaveTextContent("$ 1.860.000,00");
     expect(screen.getAllByText("$ 1.488.000,00").length).toBeGreaterThanOrEqual(2);
@@ -321,7 +323,7 @@ describe("CartDrawer · subtotal distribuidor (S2)", () => {
     expect(line).not.toHaveTextContent("$");
     const drawer = screen.getByRole("dialog", { name: "Pedido" });
     expect(drawer).toHaveTextContent("Importe pendiente de confirmación");
-    expect(drawer).not.toHaveTextContent("Total distribuidor");
+    expect(drawer).not.toHaveTextContent("Subtotales del pedido");
   });
 
   it("una cotización de otro producto no se aplica a la línea", () => {
@@ -347,12 +349,8 @@ describe("CartDrawer · subtotal distribuidor (S2)", () => {
     mockFiveUnits();
     mockDistributor(true, quoted);
     render(<CartDrawer />);
-    const row = document.querySelector(".cart-total--distributor") as HTMLElement;
-    const label = row.querySelector("span") as HTMLElement;
-    const amount = row.querySelector("strong") as HTMLElement;
-    // El rótulo y el distintivo se apilan; el importe no se parte.
-    expect(label.querySelector(".cart-distributor-badge")).not.toBeNull();
-    expect(window.getComputedStyle(label).display).toBe("grid");
+    const row = document.querySelector('.distributor-pricing-summary .distributor-ledger__net') as HTMLElement;
+    const amount = row.querySelector('.distributor-ledger__amount') as HTMLElement;
     expect(window.getComputedStyle(row).flexWrap).toBe("wrap");
     expect(window.getComputedStyle(amount).whiteSpace).toBe("nowrap");
   });
@@ -367,7 +365,7 @@ describe("CartDrawer · subtotal distribuidor (S2)", () => {
   });
 });
 
-describe("CartDrawer · el descuento sólo se muestra cuando está confirmado (C1)", () => {
+describe("CartDrawer · la cotización vigente controla los importes visibles", () => {
   function deferred<T>() {
     let resolve!: (value: T) => void;
     let reject!: (reason?: unknown) => void;
@@ -385,7 +383,7 @@ describe("CartDrawer · el descuento sólo se muestra cuando está confirmado (C
     });
   }
 
-  it("el distintivo de descuento no aparece mientras la cotización no lo confirma y vuelve al confirmarse", async () => {
+  it("los importes se ocultan al invalidar una cotización y vuelven al confirmarse", async () => {
     vi.stubEnv("VITE_DISTRIBUTOR_API_BASE_URL", "http://localhost:8787");
     const quotes: Array<ReturnType<typeof deferred<Response>>> = [];
     vi.stubGlobal(
@@ -425,14 +423,14 @@ describe("CartDrawer · el descuento sólo se muestra cuando está confirmado (C
       </DistributorProvider>,
     );
 
-    // Sesión autenticada, cotización en vuelo: el descuento NO se muestra.
+    // Sesión autenticada, cotización en vuelo: no se muestran importes.
     await waitFor(() => expect(quotes.length).toBe(1));
-    expect(document.querySelector(".cart-distributor-badge")).toBeNull();
+    expect(document.querySelector('[data-pricing-state="full"]')).toBeNull();
     const line = document.querySelector(".cart-line") as HTMLElement;
     expect(line).toHaveTextContent("Consultando");
     expect(line).not.toHaveTextContent("Distribuidor $");
 
-    // La cotización vigente confirma el descuento: el distintivo aparece.
+    // La cotización vigente confirma los importes.
     quotes[0].resolve(
       json({
         ok: true,
@@ -446,20 +444,20 @@ describe("CartDrawer · el descuento sólo se muestra cuando está confirmado (C
       }),
     );
     await waitFor(() =>
-      expect(document.querySelector(".cart-distributor-badge")).not.toBeNull(),
+      expect(document.querySelector('[data-pricing-state="full"]')).not.toBeNull(),
     );
-    expect(document.querySelector(".cart-distributor-badge")).toHaveTextContent("20% de descuento");
+    expect(document.querySelector('[data-pricing-state="full"]')).not.toHaveTextContent("20% de descuento");
     await waitFor(() => expect(line).toHaveTextContent("Distribuidor $ 276,00 c/u"));
 
-    // Revalidación: la cotización anterior se invalida y el descuento deja de
+    // Revalidación: la cotización anterior se invalida y el resumen deja de
     // estar confirmado: no queda ni precio ni distintivo viejo visibles.
     window.dispatchEvent(new Event("focus"));
     await waitFor(() => expect(quotes.length).toBe(2));
-    expect(document.querySelector(".cart-distributor-badge")).toBeNull();
+    expect(document.querySelector('[data-pricing-state="full"]')).toBeNull();
     expect(line).not.toHaveTextContent("Distribuidor $");
     expect(line).toHaveTextContent("Consultando");
 
-    // La cotización nueva vuelve a confirmar el descuento.
+    // La cotización nueva vuelve a confirmar los importes.
     quotes[1].resolve(
       json({
         ok: true,
@@ -473,11 +471,11 @@ describe("CartDrawer · el descuento sólo se muestra cuando está confirmado (C
       }),
     );
     await waitFor(() =>
-      expect(document.querySelector(".cart-distributor-badge")).not.toBeNull(),
+      expect(document.querySelector('[data-pricing-state="full"]')).not.toBeNull(),
     );
   });
 
-  it("durante la revalidación no queda visible el precio ni el descuento de la sesión anterior", async () => {
+  it("durante la revalidación no queda visible el precio de la sesión anterior", async () => {
     vi.stubEnv("VITE_DISTRIBUTOR_API_BASE_URL", "http://localhost:8787");
     const quotes: Array<ReturnType<typeof deferred<Response>>> = [];
     const sessions: Array<ReturnType<typeof deferred<Response>>> = [];
@@ -540,16 +538,16 @@ describe("CartDrawer · el descuento sólo se muestra cuando está confirmado (C
       }),
     );
     await waitFor(() =>
-      expect(document.querySelector(".cart-distributor-badge")).not.toBeNull(),
+      expect(document.querySelector('[data-pricing-state="full"]')).not.toBeNull(),
     );
     const line = document.querySelector(".cart-line") as HTMLElement;
     await waitFor(() => expect(line).toHaveTextContent("Distribuidor $ 276,00 c/u"));
 
     // Empieza la revalidación: sin esperar su respuesta, el precio neto y el
-    // descuento de la sesión anterior ya no pueden verse.
+    // resumen de la sesión anterior ya no pueden verse.
     window.dispatchEvent(new Event("focus"));
     await waitFor(() => expect(sessions.length).toBe(1));
-    await waitFor(() => expect(document.querySelector(".cart-distributor-badge")).toBeNull());
+    await waitFor(() => expect(document.querySelector('[data-pricing-state="full"]')).toBeNull());
     expect(line).not.toHaveTextContent("Distribuidor $");
     expect(line).toHaveTextContent("Consultando");
 
@@ -577,12 +575,12 @@ describe("CartDrawer · el descuento sólo se muestra cuando está confirmado (C
       }),
     );
     await waitFor(() =>
-      expect(document.querySelector(".cart-distributor-badge")).not.toBeNull(),
+      expect(document.querySelector('[data-pricing-state="full"]')).not.toBeNull(),
     );
     await waitFor(() => expect(line).toHaveTextContent("Distribuidor $ 276,00 c/u"));
   });
 
-  it("el visitante público no ve distintivo de descuento ni dispara cotizaciones", () => {
+  it("el visitante público no ve el resumen distribuidor ni dispara cotizaciones", () => {
     const { ensureQuote } = mockDistributor(false);
     mockCommerce({
       presented: [
@@ -592,7 +590,7 @@ describe("CartDrawer · el descuento sólo se muestra cuando está confirmado (C
       total: 345,
     });
     render(<CartDrawer />);
-    expect(document.querySelector(".cart-distributor-badge")).toBeNull();
+    expect(document.querySelector('[data-pricing-state="full"]')).toBeNull();
     expect(document.querySelector(".cart-line")).toHaveTextContent("345,00 $");
     expect(ensureQuote).not.toHaveBeenCalled();
   });
@@ -661,10 +659,10 @@ describe("CartDrawer · el precio de lista del distribuidor lo autoriza el servi
     render(<CartDrawer />);
     const drawer = screen.getByRole("dialog", { name: "Pedido" });
     const line = document.querySelector(".cart-line") as HTMLElement;
-    expect(line).toHaveTextContent("Precio lista $ 372.000,00 c/u");
+    expect(line.querySelector(".distributor-ledger__list")).toHaveTextContent("Subtotal de lista $ 744.000,00");
     /* El precio del catálogo (cliente) no se presenta como importe. */
     expect(line).not.toHaveTextContent("345,00");
-    expect(drawer).toHaveTextContent("Total lista");
+    expect(drawer).toHaveTextContent("Subtotal de lista");
     expect(drawer).toHaveTextContent("$ 744.000,00");
     expect(drawer).not.toHaveTextContent("690,00");
   });
@@ -677,7 +675,8 @@ describe("CartDrawer · el precio de lista del distribuidor lo autoriza el servi
     const line = document.querySelector(".cart-line") as HTMLElement;
     expect(line).not.toHaveTextContent("Precio lista");
     expect(line).not.toHaveTextContent("345,00");
-    expect(drawer).not.toHaveTextContent("Total lista");
+    expect(drawer).toHaveTextContent("Subtotal de lista Pendiente de confirmación");
+    expect(drawer).not.toHaveTextContent("$");
   });
 
   it("muestra la cantidad total de unidades en el canal distribuidor", () => {
@@ -759,14 +758,12 @@ describe("CartDrawer · estados de precio del canal distribuidor", () => {
     });
     render(<CartDrawer />);
     const drawer = screen.getByRole("dialog", { name: "Pedido" });
-    const subtotal = document.querySelector(".cart-total--subtotal") as HTMLElement;
-    expect(subtotal).toHaveTextContent("Subtotal con precios disponibles");
-    /* 2 × 297.600 = 595.200 (el neto que autorizó el servidor). */
-    expect(subtotal).toHaveTextContent("$ 595.200,00");
-    /* Nunca el precio de lista del servidor (744.000) ni el del catálogo. */
-    expect(subtotal).not.toHaveTextContent("744.000");
-    expect(drawer).not.toHaveTextContent("744.000");
-    expect(drawer).toHaveTextContent("No es el total definitivo");
+    const subtotal = drawer.querySelector('[data-pricing-state="partial"]');
+    expect(subtotal).toHaveTextContent("Subtotal de productos cotizados");
+    expect(subtotal?.querySelector(".distributor-ledger__list")).toHaveTextContent("Subtotal de lista $ 744.000,00");
+    expect(subtotal?.querySelector(".distributor-ledger__net")).toHaveTextContent("Subtotal distribuidor $ 595.200,00");
+    expect(subtotal).toHaveTextContent("No incluido en el subtotal");
+    expect(subtotal).toHaveTextContent("Sin Precio");
     /* La línea sin precio sigue contando para las unidades. */
     expect(drawer).toHaveTextContent("Unidades en total: 5");
     /* El detalle por línea se conserva. */
@@ -774,7 +771,7 @@ describe("CartDrawer · estados de precio del canal distribuidor", () => {
     expect(ensureQuote).toHaveBeenCalledWith("sin-precio", 3);
     expect(drawer).toHaveTextContent("Precio pendiente");
     expect(drawer).not.toHaveTextContent("Consultando");
-    expect(drawer).not.toHaveTextContent("Total distribuidor");
+    expect(drawer).not.toHaveTextContent("Subtotales del pedido");
   });
 
   it("sin ninguna línea autorizada indica que el importe está pendiente y conserva el estado de cotización", () => {
@@ -794,7 +791,7 @@ describe("CartDrawer · estados de precio del canal distribuidor", () => {
     const drawer = screen.getByRole("dialog", { name: "Pedido" });
     expect(drawer).toHaveTextContent("Importe pendiente de confirmación");
     /* Pendiente de confirmación no es un importe: no hay ningún $ nuevo. */
-    expect(document.querySelector(".cart-total--subtotal")).toBeNull();
+    expect(drawer.querySelector('[data-pricing-state="partial"]')).toBeNull();
     /* El estado de cotización sigue visible (distinción existente). */
     expect(drawer).toHaveTextContent("Consultando");
     expect(drawer).toHaveTextContent("Unidades en total: 2");
@@ -815,10 +812,10 @@ describe("CartDrawer · estados de precio del canal distribuidor", () => {
     mockDistributor(true, quotedLine);
     render(<CartDrawer />);
     const drawer = screen.getByRole("dialog", { name: "Pedido" });
-    expect(drawer).toHaveTextContent("Total distribuidor");
+    expect(drawer).toHaveTextContent("Subtotales del pedido");
     expect(drawer).toHaveTextContent("$ 595.200,00");
-    expect(drawer).not.toHaveTextContent("Subtotal con precios disponibles");
+    expect(drawer).not.toHaveTextContent("Subtotal de productos cotizados");
     expect(drawer).not.toHaveTextContent("Importe pendiente de confirmación");
-    expect(document.querySelector(".cart-total--subtotal")).toBeNull();
+    expect(drawer.querySelector('[data-pricing-state="partial"]')).toBeNull();
   });
 });
