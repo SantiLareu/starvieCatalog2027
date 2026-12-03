@@ -38,10 +38,11 @@ export function DistributorLedger({ list, net, pending = "Precio pendiente" }: {
   );
 }
 
-export function DistributorPricingSummary({ presented, listByProduct, netByProduct }: {
+export function DistributorPricingSummary({ presented, listByProduct, netByProduct, compact = false }: {
   presented: PresentedLine[];
   listByProduct?: QuotedAmounts;
   netByProduct?: QuotedAmounts;
+  compact?: boolean;
 }) {
   const headingId = useId();
   const excluded: Pick<PresentedLine, "line" | "product">[] = [];
@@ -62,6 +63,14 @@ export function DistributorPricingSummary({ presented, listByProduct, netByProdu
   const quoted = presented.length - excluded.length;
   const netTotal = roundToCents(net);
   const state = !quoted || !isQuotedAmount(netTotal) ? "pending" : excluded.length ? "partial" : "full";
+  if (compact) {
+    return (
+      <section className="distributor-pricing-summary" aria-label="Subtotales del pedido" data-pricing-state={state}>
+        <DistributorLedger list={listComplete ? roundToCents(list) : null}
+          net={state === "pending" ? null : netTotal} pending="Pendiente de confirmación" />
+      </section>
+    );
+  }
   return (
     <section className="distributor-pricing-summary" aria-labelledby={headingId} data-pricing-state={state}>
       <h3 id={headingId}>{state === "full" ? "Subtotales del pedido" : state === "partial"

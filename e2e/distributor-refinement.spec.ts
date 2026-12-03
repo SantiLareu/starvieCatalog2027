@@ -281,19 +281,29 @@ test.describe("Refinamiento de distribuidores", () => {
     expect(orderCalls).toEqual([]);
   });
 
-  test("una cotización pendiente muestra los dos subtotales parciales y marca la exclusión", async ({ page }, testInfo) => {
+  test("una cotización pendiente muestra un footer compacto en el carrito y conserva el detalle en checkout", async ({ page, isMobile }, testInfo) => {
+    if (isMobile) await page.setViewportSize({ width: 320, height: 740 });
     const { orderCalls, quotes } = await mockDistributor(page);
     await seedCart(page, { productId: "eternal", qty: 2 }, { productId: "power balance", qty: 3 });
     await page.goto("/");
     const cart = await openCart(page);
-    const cartSummary = cart.getByRole("region", { name: "Subtotal de productos cotizados" });
+    const footer = cart.locator(".cart-footer");
+    const cartSummary = footer.getByRole("region", { name: "Subtotales del pedido" });
+    await expect(cartSummary).toHaveAttribute("data-pricing-state", "partial");
     await expect(cartSummary.locator("dd")).toHaveText(["$ 744.000,00", "$ 595.200,00"]);
-    await expect(cartSummary).toContainText("No incluido en el subtotal");
-    await expect(cartSummary).toContainText("Power Balance × 3");
+    await expect(footer).toContainText("Unidades en total: 5");
+    await expect(footer.locator("h3, h4, .future-note, .distributor-pricing-summary__excluded")).toHaveCount(0);
+    await expect(footer).not.toContainText(/productos cotizados|no es el total definitivo|no incluido en el subtotal|Power Balance × 3|precios y disponibilidad/i);
+    await expect(footer.getByRole("button", { name: "Finalizar pedido" })).toBeInViewport({ ratio: .99 });
+    await expect(footer.getByRole("button", { name: "Vaciar pedido" })).toBeInViewport({ ratio: .99 });
+    await expect(footer).toHaveCSS("padding-top", "10px");
+    await expect(footer).toHaveCSS("padding-bottom", "12px");
+    await expect(cartSummary.locator(".distributor-ledger__net")).toHaveCSS("padding-top", "5px");
+    await expectEditorialLedger(cartSummary);
+    await expectAmountsOnOneLine(cartSummary.locator(".distributor-ledger__amount"));
     await expect(cart.locator(".cart-line").filter({ hasText: "Power Balance" })).toContainText("Precio pendiente");
-    await expect(cart.getByRole("region", { name: "Subtotales del pedido" })).toHaveCount(0);
     expect(quotes).toContainEqual({ productId: "power balance", qty: 3 });
-    await cart.screenshot({ path: testInfo.outputPath("carrito-parcial.png"), animations: "disabled" });
+    await cart.screenshot({ path: testInfo.outputPath("carrito-compacto.png"), animations: "disabled" });
 
     const checkout = await openCheckout(page, cart);
     const checkoutSummary = checkout.getByRole("region", { name: "Subtotal de productos cotizados" });
@@ -312,7 +322,7 @@ test.describe("Refinamiento de distribuidores", () => {
     await page.goto("/");
     const cart = await openCart(page);
     await expect(cart.getByText("Precio pendiente", { exact: true })).toHaveCount(2);
-    await expect(cart.getByRole("region", { name: "Subtotales no disponibles" })).toContainText("Importe pendiente de confirmación");
+    await expect(cart.getByRole("region", { name: "Subtotales del pedido" }).locator("dd")).toHaveText(["Pendiente de confirmación", "Pendiente de confirmación"]);
     await expect(cart).not.toContainText(/\$|Consultando/);
     await cart.screenshot({ path: testInfo.outputPath("carrito-pendiente.png"), animations: "disabled" });
     const checkout = await openCheckout(page, cart);
