@@ -26,6 +26,8 @@ import { TurnstileWidget, turnstileEnabled, turnstileSiteKey } from "./Turnstile
 import { CheckoutConfirmation } from "./CheckoutConfirmation";
 import "./distributor/cart-distributor.css";
 
+import { DistributorLedger, DistributorPricingSummary, DistributorProductThumbnail } from "./distributor/DistributorLedger";
+
 export const CHECKOUT_HERO_SRC = "/checkout/checkout-hero-raptor.webp";
 
 /**
@@ -56,14 +58,6 @@ type CheckoutModalProps = {
   submitFn?: CheckoutSubmitFn;
   /** Sesión de distribuidor activa: el pedido va a /api/distributor/orders. */
   distributorMode?: boolean;
-  distributorDiscountPercent?: number | null;
-  /**
-   * El descuento está confirmado por una cotización vigente del servidor.
-   * Mientras sea false, el porcentaje NO se muestra (falla cerrado).
-   */
-  distributorDiscountConfirmed?: boolean;
-  /** Total neto cotizado por el servidor; null = a confirmar. */
-  distributorTotal?: number | null;
   /** Subtotal neto del servidor por producto (para el resumen). */
   distributorNetByProduct?: Record<string, number | null>;
   /** Estado visible de las líneas que todavía no tienen un importe neto. */
@@ -77,8 +71,6 @@ type CheckoutModalProps = {
    * importe de lista.
    */
   distributorListByProduct?: Record<string, number | null>;
-  /** Total de LISTA autorizado por el servidor; null = a confirmar. */
-  distributorListTotal?: number | null;
   onDistributorSessionExpired?: () => void;
   /**
    * Prueba de continuidad de la sesión de distribuidor (SOLO en memoria): el
@@ -138,13 +130,9 @@ export function CheckoutModal({
   clearCart,
   submitFn = submitOrder,
   distributorMode = false,
-  distributorDiscountPercent = null,
-  distributorDiscountConfirmed = false,
-  distributorTotal = null,
   distributorNetByProduct,
   distributorPendingByProduct,
   distributorListByProduct,
-  distributorListTotal = null,
   onDistributorSessionExpired,
   distributorSessionFingerprint = null,
 }: CheckoutModalProps) {
@@ -668,21 +656,6 @@ export function CheckoutModal({
     return { sum, priced, pending };
   }, [presented]);
 
-  /* Importes NETOS ya autorizados por el servidor, línea por línea: cada
-     línea cuenta sólo si el servidor autorizó SU importe para SU cantidad.
-     Las líneas que todavía no tienen importe se cuentan aparte. */
-  const distributorAuthorized = useMemo(() => {
-    let sum = 0;
-    let authorized = 0;
-    for (const { line } of presented) {
-      const net = distributorNetByProduct?.[line.productId];
-      if (net == null) continue;
-      sum += net;
-      authorized += 1;
-    }
-    return { sum, authorized, pending: presented.length - authorized };
-  }, [presented, distributorNetByProduct]);
-
   /* ── Render ──────────────────────────────────────────────────────── */
   if (!open) return null;
 
@@ -774,7 +747,7 @@ export function CheckoutModal({
       }}
     >
       <section
-        className="product-modal checkout-modal"
+        className={distributorMode ? "product-modal checkout-modal checkout-modal--distributor" : "product-modal checkout-modal"}
         role="dialog"
         aria-modal="true"
         aria-labelledby="checkout-title"
@@ -800,38 +773,21 @@ export function CheckoutModal({
         </button>
 
         <div className="checkout-grid">
+          {distributorMode ? <h2 id="checkout-title" className="checkout-distributor-title">Finalizar pedido</h2> : null}
           <div className={distributorMode ? "checkout-summary checkout-summary--distributor" : "checkout-summary"}>
-            <h2 id="checkout-title">Finalizar pedido</h2>
+            {!distributorMode ? <h2 id="checkout-title">Finalizar pedido</h2> : null}
             <h3 className="checkout-subtitle">Resumen del pedido</h3>
             <ul className="checkout-lines">
               {presented.map(({ line, product, subtotal }) => (
                 <li key={line.productId} className="checkout-line">
-                  <div className="checkout-line-info">
+                  <div className={`checkout-line-info${distributorMode ? " distributor-line-identity" : ""}`}>
+                    {distributorMode ? <DistributorProductThumbnail product={product} /> : null}
                     <strong>{product.nombre}</strong>
-                    <span>
-                      {line.qty} {line.qty === 1 ? "unidad" : "unidades"}
-                    </span>
-                    {distributorMode ? (
-                      distributorNetByProduct?.[line.productId] != null ? (
-                        <span className="checkout-line-distributor">
-                          Distribuidor{" "}
-                          <span className="checkout-distributor-amount">
-                            {formatPrice(distributorNetByProduct[line.productId] as number)}
-                          </span>
-                        </span>
-                      ) : (
-                        <span className="checkout-line-distributor">
-                          {distributorPendingByProduct?.[line.productId] ?? "Precio pendiente"}
-                        </span>
-                      )
-                    ) : null}
+                    <span>{line.qty} {line.qty === 1 ? "unidad" : "unidades"}</span>
                   </div>
                   {distributorMode ? (
-                    /* El importe de lista del canal distribuidor lo autoriza
-                       el servidor: nunca el precio del catálogo (cliente). */
-                    distributorListByProduct?.[line.productId] != null ? <span className="checkout-line-subtotal">
-                      Lista {formatPrice(distributorListByProduct[line.productId] as number)}
-                    </span> : null
+                    <DistributorLedger list={distributorListByProduct?.[line.productId]} net={distributorNetByProduct?.[line.productId]}
+                      pending={distributorPendingByProduct?.[line.productId]} />
                   ) : hasPrice(product) && subtotal != null ? <span className="checkout-line-subtotal">
                     {formatPrice(subtotal)}
                   </span> : null}
@@ -846,40 +802,7 @@ export function CheckoutModal({
               <strong className="checkout-units__value">{presentedUnits}</strong>
             </p>
             {distributorMode ? (
-              <>
-                {distributorListTotal != null ? <p className="checkout-total">
-                  <span>Total lista</span> <strong>{formatPrice(distributorListTotal)}</strong>
-                </p> : null}
-                {/* Mientras alguna línea no tenga importe del servidor, el
-                    total no es definitivo: se muestra sólo lo autorizado. */}
-                {distributorAuthorized.pending > 0 ? (
-                  distributorAuthorized.authorized > 0 ? (
-                    <>
-                      <p className="checkout-total checkout-total--subtotal">
-                        <span>Subtotal con precios disponibles</span>{" "}
-                        <strong>{formatPrice(distributorAuthorized.sum)}</strong>
-                      </p>
-                      <p className="future-note">
-                        No es el total definitivo: hay {distributorAuthorized.pending}{" "}
-                        {distributorAuthorized.pending === 1 ? "producto" : "productos"} sin
-                        importe confirmado por el servidor.
-                      </p>
-                    </>
-                  ) : (
-                    /* Ninguna línea tiene importe: no hay nada que sumar. */
-                    <p className="checkout-total--pending">Importe pendiente de confirmación</p>
-                  )
-                ) : null}
-                {distributorTotal != null ? <p className="checkout-total checkout-total--distributor">
-                  <span>
-                    Total distribuidor
-                    {distributorDiscountPercent != null && distributorDiscountConfirmed
-                      ? ` · ${distributorDiscountPercent}% de descuento`
-                      : ""}
-                  </span>{" "}
-                  <strong>{formatPrice(distributorTotal)}</strong>
-                </p> : null}
-              </>
+              <DistributorPricingSummary presented={presented} listByProduct={distributorListByProduct} netByProduct={distributorNetByProduct} />
             ) : publicPricing.pending === 0 && presented.length > 0 && total != null ? <p className="checkout-total">
               <span>Total</span> <strong>{formatPrice(total)}</strong>
             </p> : publicPricing.priced > 0 ? (
@@ -1166,6 +1089,7 @@ export function CheckoutModal({
                   : "Enviar pedido"}
             </button> : null}
           </div>
+          {!distributorMode ? (
           <div className="checkout-visual" aria-hidden="true">
             <img
               src={CHECKOUT_HERO_SRC}
@@ -1174,6 +1098,7 @@ export function CheckoutModal({
               decoding="async"
             />
           </div>
+          ) : null}
         </div>
       </section>
     </div>,

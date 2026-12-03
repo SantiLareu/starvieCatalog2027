@@ -334,7 +334,7 @@ test.describe("Flujo del canal distribuidor", () => {
     expect(calls.publicOrderBodies).toEqual([]);
   });
 
-  test("el carrito muestra el precio de lista y el total con el 20% de descuento", async ({ page }) => {
+  test("el carrito muestra los subtotales cotizados sin indicador de descuento", async ({ page }) => {
     const calls = await mockNetwork(page);
     await seedCart(page, PRODUCT_ID, QTY);
     await page.goto("/");
@@ -347,19 +347,12 @@ test.describe("Flujo del canal distribuidor", () => {
     const drawer = await openCart(page);
     const line = drawer.locator(".cart-line").first();
 
-    /* El precio de lista convive con el cotizado por el servidor. */
-    await expect(line).toContainText("Precio lista $ 372.000,00 c/u");
+    await expect(line.locator(".distributor-ledger__list dd")).toHaveText("$ 1.860.000,00");
+    await expect(line.locator(".distributor-ledger__net dd")).toHaveText("$ 1.488.000,00");
     await expect(line).toContainText("Distribuidor $ 297.600,00 c/u");
-    /* 5 × 297.600 = 1.488.000 (el precio de lista daría 1.860.000). */
-    await expect(line).toContainText("$ 1.488.000,00");
-    await expect(line).not.toContainText("1.860.000,00");
-
-    /* Los dos totales: el de lista y el de distribuidor, con el descuento. */
-    await expect(drawer.locator(".cart-total:not(.cart-total--distributor)")).toContainText("Total lista");
-    await expect(drawer.locator(".cart-total:not(.cart-total--distributor)")).toContainText("$ 1.860.000,00");
-    await expect(drawer.locator(".cart-total--distributor")).toContainText("Total distribuidor");
-    await expect(drawer.locator(".cart-total--distributor")).toContainText("$ 1.488.000,00");
-    await expect(drawer.locator(".cart-distributor-badge")).toHaveText("20% de descuento");
+    const summary = drawer.getByRole("region", { name: "Subtotales del pedido" });
+    await expect(summary.locator("dd")).toHaveText(["$ 1.860.000,00", "$ 1.488.000,00"]);
+    await expect(summary).not.toContainText("20% de descuento");
 
     /* Sólo lecturas: ningún pedido en ningún canal. */
     expect(calls.distributorOrderBodies).toEqual([]);
@@ -379,11 +372,10 @@ test.describe("Flujo del canal distribuidor", () => {
     await openCart(page);
 
     const dialog = await openCheckout(page);
-    await expect(dialog.locator(".checkout-total:not(.checkout-total--distributor)")).toContainText("Total lista");
-    await expect(dialog.locator(".checkout-total:not(.checkout-total--distributor)")).toContainText("1.860.000,00 $");
-    await expect(dialog.locator(".checkout-total--distributor")).toContainText("Total distribuidor · 20% de descuento");
-    await expect(dialog.locator(".checkout-total--distributor")).toContainText("1.488.000,00 $");
-    await expect(dialog.locator(".checkout-line-distributor")).toContainText("Distribuidor 1.488.000,00 $");
+    const summary = dialog.getByRole("region", { name: "Subtotales del pedido" });
+    await expect(summary.locator("dd")).toHaveText(["$ 1.860.000,00", "$ 1.488.000,00"]);
+    await expect(dialog.locator(".checkout-line .distributor-ledger__net dd")).toHaveText("$ 1.488.000,00");
+    await expect(summary).not.toContainText("20% de descuento");
 
     await fillContact(dialog);
     await submitOrder(dialog);
