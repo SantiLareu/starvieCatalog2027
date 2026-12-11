@@ -68,17 +68,27 @@ const clamp01 = (value: number) => (value < 0 ? 0 : value > 1 ? 1 : value);
 const span = (t: number, from: number, to: number) => clamp01((t - from) / (to - from));
 const easeOut = (p: number) => 1 - (1 - p) * (1 - p) * (1 - p);
 
+export type ChristmasFilm = {
+  /**
+   * Starts the built film. `phase` gives, in seconds, where the film takes over the first beat already on screen (the
+   * arrival's CSS star); it is read right before the first frame and capped at the end of the appearance beat.
+   */
+  play(onComplete: () => void, phase?: () => number): () => void;
+  /** Frees the frames of a film that will never play (skipped, past its wait limit or reduced). */
+  dispose(): void;
+};
+
 /**
- * `phase` gives, in seconds, where the film takes over the first beat already on screen (the arrival's CSS star); it is
- * read once the frames are built, right before the first frame, and capped at the end of the appearance beat.
+ * Builds Frozen Star's frames in short steps, each a separate task, so the CSS first beat, the catalogue's own start
+ * and input keep running between them instead of behind one long build. `alive` is checked at every step: once it is
+ * false the build stops (the promise rejects) and nothing is attached.
  */
-export function playChristmasCinematic(
+export async function prepareChristmasCinematic(
   stage: HTMLElement,
   officialLogo: HTMLImageElement,
   tagline: HTMLImageElement,
-  onComplete: () => void,
-  phase: () => number = () => 0,
-): () => void {
+  alive: () => boolean = () => true,
+): Promise<ChristmasFilm> {
   const doc = stage.ownerDocument;
   const view = doc.defaultView ?? window;
   const rand = random(2027);
@@ -114,6 +124,16 @@ export function playChristmasCinematic(
     if (!ctx) throw new Error("2D canvas unavailable");
     return ctx;
   };
+  // A message task, not a timer: it yields to rendering and other tasks without depending on timer clamping.
+  const channel = new MessageChannel();
+  const step = () => new Promise<void>((resolve, reject) => {
+    channel.port1.onmessage = () => {
+      if (alive()) return resolve();
+      channel.port1.close();
+      reject(new Error("Frozen Star cancelled"));
+    };
+    channel.port2.postMessage(0);
+  });
 
   // ---------------------------------------------------------------- DOM
   const root = doc.createElement("div");
@@ -157,6 +177,13 @@ export function playChristmasCinematic(
   let lockX = 0;
   let lockY = 0;
 
+  const resize = (node: HTMLCanvasElement, width: number, height: number) => {
+    const w = Math.round(width);
+    const h = Math.round(height);
+    if (node.width !== w) node.width = w;
+    if (node.height !== h) node.height = h;
+  };
+
   const layout = () => {
     // The root is attached only after the sprites are built; until then its stage gives the frame.
     vw = root.clientWidth || stage.clientWidth || view.innerWidth;
@@ -178,14 +205,14 @@ export function playChristmasCinematic(
     star.style.transformOrigin = `${CORE_X * starW}px ${CORE_Y * starH}px`;
     crop.style.transformOrigin = star.style.transformOrigin;
     Object.assign(ice.style, { left: `${-pad}px`, top: `${-pad}px`, width: `${starW + pad * 2}px`, height: `${starH + pad * 2}px` });
-    ice.width = Math.round((starW + pad * 2) * dpr);
-    ice.height = Math.round((starH + pad * 2) * dpr);
+    // `play` reframes on the built sprites: a canvas set to its current size would still drop and reallocate its
+    // backing store right before the first frame, so only a real change resizes it.
+    resize(ice, (starW + pad * 2) * dpr, (starH + pad * 2) * dpr);
     for (const [halo, size] of [[coldHalo, 1.9], [hotHalo, 2.3], [flash, 2.2], [ring, 0.9]] as const) {
       Object.assign(halo.style, { left: `${coreX}px`, top: `${coreY}px`, width: `${starH * size}px`, height: `${starH * size}px` });
     }
     Object.assign(fx.style, { width: `${vw}px`, height: `${vh}px` });
-    fx.width = Math.round(vw * dpr);
-    fx.height = Math.round(vh * dpr);
+    resize(fx, vw * dpr, vh * dpr);
     Object.assign(lockup.style, { left: `${lockX}px`, top: `${lockY}px`, width: `${lockW}px`, height: `${lockH}px` });
     streaks.forEach((streak, i) => { streak.style.top = `${coreY + starH * [-0.18, 0.3, 0.62][i]}px`; });
   };
@@ -227,6 +254,7 @@ export function playChristmasCinematic(
     return tile;
   };
 
+  await step();
   const iceTexture = canvas(sw, sh);
   {
     const c = context(iceTexture);
@@ -318,6 +346,7 @@ export function playChristmasCinematic(
     inverse.width = 0;
   }
 
+  await step();
   const hot = canvas(sw, sh);
   {
     const c = context(hot);
@@ -397,6 +426,7 @@ export function playChristmasCinematic(
     }
   }
 
+  await step();
   // Frost: cold rim glow and icicles hanging from the arms' undersides, all outside the star.
   const frost = canvas(sw + sPad * 2, sh + sPad * 2);
   {
@@ -533,6 +563,7 @@ export function playChristmasCinematic(
     sc.globalCompositeOperation = "source-over";
   };
 
+  await step();
   // Shards are glassy ice lit red from within, carrying the cracks.
   const broken = canvas(sw, sh);
   {
@@ -626,6 +657,7 @@ export function playChristmasCinematic(
   }
   broken.width = 0;
 
+  await step();
   // ---------------------------------------------------------------- particles (bounded, preallocated)
   const total = (compact ? 70 : 140) / (constrained ? 2 : 1);
   const particles = new Float32Array(total * PARTICLE_FIELDS);
@@ -682,6 +714,8 @@ export function playChristmasCinematic(
     });
   }
 
+  // Effect tier: lean from the start on a constrained device; otherwise the film's frame probe may switch it.
+  let lean = constrained;
   const fxCtx = context(fx);
   let fxClear = false;
 
@@ -817,135 +851,151 @@ export function playChristmasCinematic(
   };
 
   const beatAt = (t: number) => (t < ACTIVATION ? "appearance" : t < BREAK ? "activation" : t < RESOLVE ? "breakthrough" : "resolve");
-  // Frames are built: take over the first beat at its shared phase, so nothing already shown plays again.
-  const from = Math.min(ACTIVATION, Math.max(0, phase()));
-  let beat = beatAt(from);
-  root.dataset.christmasBeat = beat;
-  root.dataset.christmasStart = from.toFixed(3);
-  // Frame probe: intervals between film frames until just before the rupture decide its particle density.
-  let lean = constrained;
-  let probe: number[] | null = lean ? null : [];
-  let probedAt = 0;
   const leanParticles = () => total - [SHATTER, SPARK, DUST].reduce((skipped, kind) => skipped + Math.floor((kindEnd[kind] - kindEnd[kind - 1]) / 2), 0);
-  root.dataset.christmasQuality = lean ? "lean" : "full";
-  root.dataset.christmasParticles = String(total);
   try {
     view.performance.measure("starvie:frozen-star-build", { start: built, end: view.performance.now() });
   } catch {
     // A User Timing entry for profiling only; older engines without measure options simply skip it.
   }
-  stage.appendChild(root);
+  channel.port1.close();
 
-  // ---------------------------------------------------------------- timeline
-  let disposed = false;
-
-  const tl = gsap.timeline({
-    paused: true,
-    defaults: { immediateRender: false },
-    onUpdate: () => {
-      const t = tl.time();
-      if (probe) {
-        const now = view.performance.now();
-        if (probedAt) probe.push(now - probedAt);
-        probedAt = now;
-        if (t >= BREAK - 0.05) {
-          probe.sort((a, b) => a - b);
-          lean = probe.length > 0 && probe[probe.length >> 1] > SLOW_FRAME_MS;
-          probe = null;
-          if (lean) {
-            root.dataset.christmasQuality = "lean";
-            root.dataset.christmasParticles = String(leanParticles());
-          }
-        }
-      }
-      render(t);
-      const next = beatAt(t);
-      if (next !== beat) {
-        beat = next;
-        root.dataset.christmasBeat = next;
-      }
-    },
-    onComplete: () => {
-      if (disposed) return;
-      view.removeEventListener("resize", onResize);
-      onComplete();
-    },
-  });
-
-  tl.addLabel("appearance", 0).addLabel("activation", ACTIVATION).addLabel("breakthrough", BREAK).addLabel("resolve", RESOLVE);
-
-  // Camera: slow push in, a harder kick and shake on the rupture, a settle for the logo,
-  // then a very subtle push through the hold and the closing fade.
-  tl.fromTo(world, { scale: 1, x: 0 }, { scale: 1.07, x: () => -vw * 0.006, duration: BREAK, ease: "sine.inOut", immediateRender: true }, 0)
-    .to(world, { scale: 1.13, duration: 0.09, ease: "power2.out" }, BREAK)
-    .to(world, { keyframes: [{ x: () => vw * 0.008, y: () => -vh * 0.007, duration: 0.045 }, { x: () => -vw * 0.006, y: () => vh * 0.005, duration: 0.045 }, { x: () => vw * 0.003, y: () => -vh * 0.003, duration: 0.05 }, { x: 0, y: 0, duration: 0.08 }], ease: "none" }, BREAK)
-    .to(world, { scale: 1, duration: LOCKED - BREAK - 0.32, ease: "expo.out" }, BREAK + 0.32)
-    .to(world, { scale: 1.024, duration: END - LOCKED, ease: "sine.in" }, LOCKED);
-
-  // 0 – 0.85: the frozen star emerges from the dark.
-  tl.fromTo(star, { opacity: 0, scale: 0.82, rotation: -7, y: () => starH * 0.04 }, { opacity: 1, scale: 1, rotation: 0, y: 0, duration: ACTIVATION, ease: "power3.out", immediateRender: true }, 0)
-    .fromTo(coldHalo, { opacity: 0, scale: 0.7 }, { opacity: 0.85, scale: 1, duration: 0.765, ease: "sine.out", immediateRender: true }, 0.04)
-    .to(coldHalo, { opacity: 0, scale: 1.15, duration: 0.425, ease: "sine.in" }, 0.95);
-
-  // 0.85 – 1.4: red energy wakes inside in pulses, light streaks gather, the ice trembles on each stage.
-  tl.fromTo(hotHalo, { opacity: 0, scale: 0.5 }, { opacity: 0.75, scale: 0.95, duration: BREAK - ACTIVATION, ease: "power2.in", immediateRender: true }, ACTIVATION)
-    .to(ice, { keyframes: [{ x: 0.8, duration: 0.015 }, { x: -0.7, duration: 0.015 }, { x: 0, duration: 0.02 }], ease: "none" }, PULSES[1])
-    .to(ice, { keyframes: [{ x: 1.6, duration: 0.015 }, { x: -1.4, duration: 0.015 }, { x: 1.2, duration: 0.015 }, { x: -1.8, duration: 0.015 }, { x: 1.4, duration: 0.015 }, { x: -1, duration: 0.015 }, { x: 1.6, duration: 0.015 }, { x: 0, duration: 0.02 }], ease: "none" }, BREAK - 0.125);
-
-  const streakAngle = [-9, 6, -3];
-  streaks.forEach((streak, i) => {
-    tl.fromTo(streak, { rotation: streakAngle[i], xPercent: -18 + i * 6, opacity: 0, scaleY: 0.6 },
-      { xPercent: -4 + i * 3, opacity: 0.35 + i * 0.08, duration: BREAK - ACTIVATION - i * 0.05, ease: "sine.in", immediateRender: true }, ACTIVATION + i * 0.05)
-      .to(streak, { xPercent: 16 - i * 4, opacity: 1, scaleY: 1.35, duration: 0.18, ease: "power3.out" }, BREAK)
-      .to(streak, { xPercent: 28 - i * 6, opacity: i === 1 ? 0.55 : 0.12, scaleY: 0.8, duration: 0.7, ease: "power1.out" }, BREAK + 0.18);
-  });
-
-  // 1.4 – 1.75: rupture. The ice canvas hands over to the shards; the official red star is revealed.
-  tl.set(ice, { opacity: 0 }, BREAK)
-    .set(redStar, { opacity: 1 }, BREAK)
-    .fromTo(crop, { scale: 1.2 }, { scale: 1, duration: 0.65, ease: "expo.out" }, BREAK)
-    .fromTo(flash, { opacity: 0.95, scale: 0.25 }, { opacity: 0, scale: 1.45, duration: 0.6, ease: "power2.out" }, BREAK)
-    .fromTo(ring, { opacity: 0.9, scale: 0.3 }, { opacity: 0, scale: 3.8, duration: 0.7, ease: "expo.out" }, BREAK + 0.01)
-    .to(hotHalo, { opacity: 1, scale: 1.2, duration: 0.1, ease: "power2.out" }, BREAK)
-    .to(hotHalo, { opacity: 0.45, scale: 0.9, duration: 0.55, ease: "power2.out" }, BREAK + 0.1)
-    .to(hotHalo, { opacity: 0, duration: 0.35, ease: "sine.in" }, FLIGHT + 0.3);
-
-  // 1.75 – 2.22: the star travels into the official lockup; wordmark and tagline complete it.
-  // From LOCKED the full lockup holds (a light sweep crosses it) until the soft closing fade.
-  tl.to(star, { x: flyX, y: flyY, scale: () => lockH / starH, duration: LOCKED - 0.02 - FLIGHT, ease: "power3.inOut" }, FLIGHT)
-    .fromTo(wordmark, { opacity: 0, xPercent: -5 }, { opacity: 1, xPercent: 0, duration: 0.3, ease: "power3.out" }, FLIGHT + 0.13)
-    .fromTo(line, { opacity: 0, y: () => lockH * 0.08 }, { opacity: 1, y: 0, duration: 0.25, ease: "power2.out" }, LOCKED - 0.25)
-    .fromTo(glintBar, { xPercent: -120, opacity: 0.9 }, { xPercent: 640, opacity: 0.9, duration: 0.5, ease: "power2.inOut" }, LOCKED - 0.05)
-    .set(glintBar, { opacity: 0 }, LOCKED + 0.47)
-    .fromTo(root, { opacity: 1 }, { opacity: 0, duration: END - FADE, ease: "sine.inOut" }, FADE);
-
-  // Orientation / viewport change: reframe and keep the playhead.
-  function onResize() {
-    if (disposed) return;
-    const time = tl.time();
-    tl.pause();
-    tl.time(0, true);
-    layout();
-    starDrawn = -1;
-    tl.invalidate();
-    tl.time(time, true);
-    render(time);
-    tl.play();
-  }
-
-  render(from);
-  view.addEventListener("resize", onResize);
-  // Building the sprites took real time since the loader's tick; re-sync GSAP's clock so the film starts at `from`.
-  gsap.ticker.tick();
-  probedAt = view.performance.now();
-  tl.play(from);
-
-  return () => {
-    if (disposed) return;
-    disposed = true;
-    view.removeEventListener("resize", onResize);
-    tl.kill();
-    root.remove();
+  const release = () => {
     for (const node of [alpha, iceTexture, hot, falloff, band, frost, scratch, heat, ice, fx, ...shards.map(shard => shard.sprite)]) node.width = 0;
+  };
+  let played = false;
+
+  return {
+    dispose() {
+      if (!played) release();
+    },
+    play(onComplete, phase = () => 0) {
+      played = true;
+      // The viewport may have changed while the frames were built or the film waited: reframe on the same sprites.
+      layout();
+      // Frames are built: take over the first beat at its shared phase, so nothing already shown plays again.
+      const from = Math.min(ACTIVATION, Math.max(0, phase()));
+      let beat = beatAt(from);
+      root.dataset.christmasBeat = beat;
+      root.dataset.christmasStart = from.toFixed(3);
+      // Frame probe: intervals between film frames until just before the rupture decide its particle density.
+      let probe: number[] | null = lean ? null : [];
+      let probedAt = 0;
+      root.dataset.christmasQuality = lean ? "lean" : "full";
+      root.dataset.christmasParticles = String(total);
+      stage.appendChild(root);
+
+      // ---------------------------------------------------------------- timeline
+      let disposed = false;
+
+      const tl = gsap.timeline({
+        paused: true,
+        defaults: { immediateRender: false },
+        onUpdate: () => {
+          const t = tl.time();
+          if (probe) {
+            const now = view.performance.now();
+            if (probedAt) probe.push(now - probedAt);
+            probedAt = now;
+            if (t >= BREAK - 0.05) {
+              probe.sort((a, b) => a - b);
+              lean = probe.length > 0 && probe[probe.length >> 1] > SLOW_FRAME_MS;
+              probe = null;
+              if (lean) {
+                root.dataset.christmasQuality = "lean";
+                root.dataset.christmasParticles = String(leanParticles());
+              }
+            }
+          }
+          render(t);
+          const next = beatAt(t);
+          if (next !== beat) {
+            beat = next;
+            root.dataset.christmasBeat = next;
+          }
+        },
+        onComplete: () => {
+          if (disposed) return;
+          view.removeEventListener("resize", onResize);
+          onComplete();
+        },
+      });
+
+      tl.addLabel("appearance", 0).addLabel("activation", ACTIVATION).addLabel("breakthrough", BREAK).addLabel("resolve", RESOLVE);
+
+      // Camera: slow push in, a harder kick and shake on the rupture, a settle for the logo,
+      // then a very subtle push through the hold and the closing fade.
+      tl.fromTo(world, { scale: 1, x: 0 }, { scale: 1.07, x: () => -vw * 0.006, duration: BREAK, ease: "sine.inOut", immediateRender: true }, 0)
+        .to(world, { scale: 1.13, duration: 0.09, ease: "power2.out" }, BREAK)
+        .to(world, { keyframes: [{ x: () => vw * 0.008, y: () => -vh * 0.007, duration: 0.045 }, { x: () => -vw * 0.006, y: () => vh * 0.005, duration: 0.045 }, { x: () => vw * 0.003, y: () => -vh * 0.003, duration: 0.05 }, { x: 0, y: 0, duration: 0.08 }], ease: "none" }, BREAK)
+        .to(world, { scale: 1, duration: LOCKED - BREAK - 0.32, ease: "expo.out" }, BREAK + 0.32)
+        .to(world, { scale: 1.024, duration: END - LOCKED, ease: "sine.in" }, LOCKED);
+
+      // 0 – 0.85: the frozen star emerges from the dark.
+      tl.fromTo(star, { opacity: 0, scale: 0.82, rotation: -7, y: () => starH * 0.04 }, { opacity: 1, scale: 1, rotation: 0, y: 0, duration: ACTIVATION, ease: "power3.out", immediateRender: true }, 0)
+        .fromTo(coldHalo, { opacity: 0, scale: 0.7 }, { opacity: 0.85, scale: 1, duration: 0.765, ease: "sine.out", immediateRender: true }, 0.04)
+        .to(coldHalo, { opacity: 0, scale: 1.15, duration: 0.425, ease: "sine.in" }, 0.95);
+
+      // 0.85 – 1.4: red energy wakes inside in pulses, light streaks gather, the ice trembles on each stage.
+      tl.fromTo(hotHalo, { opacity: 0, scale: 0.5 }, { opacity: 0.75, scale: 0.95, duration: BREAK - ACTIVATION, ease: "power2.in", immediateRender: true }, ACTIVATION)
+        .to(ice, { keyframes: [{ x: 0.8, duration: 0.015 }, { x: -0.7, duration: 0.015 }, { x: 0, duration: 0.02 }], ease: "none" }, PULSES[1])
+        .to(ice, { keyframes: [{ x: 1.6, duration: 0.015 }, { x: -1.4, duration: 0.015 }, { x: 1.2, duration: 0.015 }, { x: -1.8, duration: 0.015 }, { x: 1.4, duration: 0.015 }, { x: -1, duration: 0.015 }, { x: 1.6, duration: 0.015 }, { x: 0, duration: 0.02 }], ease: "none" }, BREAK - 0.125);
+
+      const streakAngle = [-9, 6, -3];
+      streaks.forEach((streak, i) => {
+        tl.fromTo(streak, { rotation: streakAngle[i], xPercent: -18 + i * 6, opacity: 0, scaleY: 0.6 },
+          { xPercent: -4 + i * 3, opacity: 0.35 + i * 0.08, duration: BREAK - ACTIVATION - i * 0.05, ease: "sine.in", immediateRender: true }, ACTIVATION + i * 0.05)
+          .to(streak, { xPercent: 16 - i * 4, opacity: 1, scaleY: 1.35, duration: 0.18, ease: "power3.out" }, BREAK)
+          .to(streak, { xPercent: 28 - i * 6, opacity: i === 1 ? 0.55 : 0.12, scaleY: 0.8, duration: 0.7, ease: "power1.out" }, BREAK + 0.18);
+      });
+
+      // 1.4 – 1.75: rupture. The ice canvas hands over to the shards; the official red star is revealed.
+      tl.set(ice, { opacity: 0 }, BREAK)
+        .set(redStar, { opacity: 1 }, BREAK)
+        .fromTo(crop, { scale: 1.2 }, { scale: 1, duration: 0.65, ease: "expo.out" }, BREAK)
+        .fromTo(flash, { opacity: 0.95, scale: 0.25 }, { opacity: 0, scale: 1.45, duration: 0.6, ease: "power2.out" }, BREAK)
+        .fromTo(ring, { opacity: 0.9, scale: 0.3 }, { opacity: 0, scale: 3.8, duration: 0.7, ease: "expo.out" }, BREAK + 0.01)
+        .to(hotHalo, { opacity: 1, scale: 1.2, duration: 0.1, ease: "power2.out" }, BREAK)
+        .to(hotHalo, { opacity: 0.45, scale: 0.9, duration: 0.55, ease: "power2.out" }, BREAK + 0.1)
+        .to(hotHalo, { opacity: 0, duration: 0.35, ease: "sine.in" }, FLIGHT + 0.3);
+
+      // 1.75 – 2.22: the star travels into the official lockup; wordmark and tagline complete it.
+      // From LOCKED the full lockup holds (a light sweep crosses it) until the soft closing fade.
+      tl.to(star, { x: flyX, y: flyY, scale: () => lockH / starH, duration: LOCKED - 0.02 - FLIGHT, ease: "power3.inOut" }, FLIGHT)
+        .fromTo(wordmark, { opacity: 0, xPercent: -5 }, { opacity: 1, xPercent: 0, duration: 0.3, ease: "power3.out" }, FLIGHT + 0.13)
+        .fromTo(line, { opacity: 0, y: () => lockH * 0.08 }, { opacity: 1, y: 0, duration: 0.25, ease: "power2.out" }, LOCKED - 0.25)
+        .fromTo(glintBar, { xPercent: -120, opacity: 0.9 }, { xPercent: 640, opacity: 0.9, duration: 0.5, ease: "power2.inOut" }, LOCKED - 0.05)
+        .set(glintBar, { opacity: 0 }, LOCKED + 0.47)
+        .fromTo(root, { opacity: 1 }, { opacity: 0, duration: END - FADE, ease: "sine.inOut" }, FADE);
+
+      // Orientation / viewport change: reframe and keep the playhead.
+      function onResize() {
+        if (disposed) return;
+        const time = tl.time();
+        tl.pause();
+        tl.time(0, true);
+        layout();
+        starDrawn = -1;
+        tl.invalidate();
+        tl.time(time, true);
+        render(time);
+        tl.play();
+      }
+
+      render(from);
+      view.addEventListener("resize", onResize);
+      // Building the sprites took real time since the loader's tick; re-sync GSAP's clock so the film starts at `from`.
+      gsap.ticker.tick();
+      probedAt = view.performance.now();
+      tl.play(from);
+
+      return () => {
+        if (disposed) return;
+        disposed = true;
+        view.removeEventListener("resize", onResize);
+        tl.kill();
+        root.remove();
+        release();
+      };
+    },
   };
 }

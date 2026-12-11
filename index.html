@@ -49,6 +49,10 @@
       .christmas-arrival[data-arrival-cinema] .christmas-snow { z-index: 1; }
       .christmas-arrival[data-arrival-cinema="playing"] .christmas-snow,
       .christmas-arrival[data-arrival-cinema="playing"] .christmas-arrival__frozen { animation: christmas-handoff .28s ease-out both; }
+      /* Paint-safe handoff: translucent light never stacks. The film draws the same cold halo and star glow at the same
+         phase, so the CSS ones hand over at once; only the star's opaque body cross-fades over the film's own star. */
+      .christmas-arrival[data-arrival-cinema="playing"] .christmas-arrival__halo { visibility: hidden; }
+      .christmas-arrival[data-arrival-cinema="playing"] .christmas-arrival__star { filter: none; }
       @keyframes christmas-handoff { to { opacity: 0; visibility: hidden; } }
       /* Frozen Star's appearance beat (0-0.85 s), drawn without GSAP or images on the film's own geometry: the official
          star silhouette in ice, its cold halo and the camera's slow push, ending exactly where the film's first beat ends. */
@@ -89,12 +93,15 @@
         translate: -50% -50%;
         border-radius: 50%;
         background: radial-gradient(circle, #cfe6ff47 0, #7fa6cf1f 34%, transparent 66%);
-        animation: christmas-frozen-halo .765s cubic-bezier(.39, .575, .565, 1) 40ms both;
-        animation-timing-function: linear(0, .1305, .2588, .3827, .5, .6088, .7071, .7934, .866, .9239, .9659, .9914, 1);
+        animation: christmas-frozen-halo .765s cubic-bezier(.39, .575, .565, 1) 40ms both, christmas-hold-breath 1.6s ease-in-out .805s infinite alternate;
+        animation-timing-function: linear(0, .1305, .2588, .3827, .5, .6088, .7071, .7934, .866, .9239, .9659, .9914, 1), ease-in-out;
       }
       @keyframes christmas-frozen-camera { to { transform: translateX(-.3991%) scale(1.04656); } }
       @keyframes christmas-frozen-star { from { opacity: 0; transform: translateY(4%) rotate(-7deg) scale(.82); } }
       @keyframes christmas-frozen-halo { from { opacity: 0; transform: scale(.7); } to { opacity: .85; } }
+      /* While the film is still loading or building, the held star's cold glow breathes (compositor-only scale, from rest),
+         so the scene never freezes; the star itself rests exactly where the film takes it over. */
+      @keyframes christmas-hold-breath { to { scale: 1.07; } }
       /* The only interactive part of the splash. */
       .christmas-arrival__skip {
         position: absolute;
@@ -257,7 +264,9 @@
           // capped at the hold), and the CSS beat is aligned to that instant for its short cross-fade onto the film.
           const phase = () => {
             let at = Math.min(appearance, Math.max(0, performance.now() - sceneStart));
-            const beats = camera.getAnimations ? camera.getAnimations({ subtree: true }) : [];
+            let beats = camera.getAnimations ? camera.getAnimations({ subtree: true }) : [];
+            // The hold's breathing glow is not part of the film's clock (it only plays past the appearance).
+            beats = beats.filter(beat => beat.animationName !== "christmas-hold-breath");
             for (const beat of beats) if (beat.playState !== "finished" && typeof beat.currentTime === "number") at = Math.min(at, beat.currentTime);
             for (const beat of beats) beat.currentTime = at;
             return at;
@@ -279,6 +288,7 @@
             assets,
             logo: arrival.querySelector(".christmas-arrival__crest img"),
             stage,
+            readyBy: cinemaReadyBy,
             start(play, length) {
               if (done || arrival.dataset.arrivalCinema !== "pending") return false;
               // Same document clock as `elapsed`: a stalled main thread can run this before the overdue

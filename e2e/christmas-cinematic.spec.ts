@@ -571,6 +571,59 @@ test("a slow cold first visit holds the CSS frozen star, then the film continues
   await expect(app(page)).toHaveClass(/cover-ready/);
 });
 
+test("the film never shares its frames with the catalogue's first render: it waits for the cover, bounded, while the held star's cold glow keeps breathing", async ({ page }) => {
+  await recordCinema(page);
+  await page.addInitScript(() => {
+    const marks = { coverReady: -1 };
+    (window as unknown as { __catalogue: typeof marks }).__catalogue = marks;
+    new MutationObserver(() => {
+      if (marks.coverReady < 0 && document.querySelector(".catalog-app.cover-ready")) marks.coverReady = performance.now();
+    }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+  });
+  const coverReadyAt = () => page.evaluate(() => (window as unknown as { __catalogue: { coverReady: number } }).__catalogue.coverReady);
+  // The catalogue's cover arrives late, so its first render (the longest main-thread work of a cold visit) would land
+  // inside a film that started as soon as it could.
+  const isCover = (url: URL) => /\/catalog\/pages\/page-01[^/]*$/.test(url.pathname);
+  let releaseCover!: () => void;
+  const coverReleased = new Promise<void>(resolve => { releaseCover = resolve; });
+  await page.route(isCover, route => coverReleased.then(() => route.continue()).catch(() => {}));
+  await page.goto("/?christmas=1", { waitUntil: "commit" });
+  await expect(arrival(page)).toHaveAttribute("data-arrival-cinema", "pending");
+  const { insertedAt } = await cinemaLog(page);
+  // Past its appearance the CSS star rests where the film takes it over, but the scene never freezes: its glow breathes.
+  await documentTime(page, insertedAt + APPEARANCE_S * 1000 + 150);
+  const breathing = await arrival(page).locator(".christmas-arrival__halo").evaluate(halo =>
+    halo.getAnimations().some(animation => animation.playState === "running" && animation.effect?.getComputedTiming().iterations === Infinity));
+  expect.soft(breathing, "held glow keeps moving").toBe(true);
+  await documentTime(page, insertedAt + 1000);
+  releaseCover();
+  await expect(page.locator(".xc-root")).toBeAttached({ timeout: 15_000 });
+  await expect(arrival(page)).toHaveCount(0, { timeout: 15_000 });
+  let log = await cinemaLog(page);
+  expect(log.states.map(([state]) => state)).toEqual(["pending", "playing"]);
+  const coverAt = await coverReadyAt();
+  expect(coverAt, "catalogue cover rendered").toBeGreaterThan(0);
+  expect(log.states[1][1], `film starts at ${Math.round(log.states[1][1])} ms, catalogue cover at ${Math.round(coverAt)} ms`).toBeGreaterThanOrEqual(coverAt);
+  // Still the approved film, from wherever it took over, ended by its own timeline.
+  let total = (log.removedAt - log.startedAt) / 1000 + log.filmStart;
+  expect(total, `scene lasted ${total}s`).toBeGreaterThanOrEqual(CINEMA_S - 0.03);
+  expect([log.crestSeen, log.ringSeen, log.cinemaRoots]).toEqual([false, false, 1]);
+
+  // A catalogue that never shows its cover only bounds the wait: the film still plays, well before the wait limit.
+  await page.unroute(isCover);
+  await page.route(isCover, () => new Promise<void>(() => {}));
+  await page.reload({ waitUntil: "commit" });
+  await expect(page.locator(".xc-root")).toBeAttached({ timeout: 15_000 });
+  await expect(arrival(page)).toHaveCount(0, { timeout: 15_000 });
+  log = await cinemaLog(page);
+  expect(log.states.map(([state]) => state)).toEqual(["pending", "playing"]);
+  expect(log.states[1][1], "bounded wait").toBeLessThan(CINEMA_WAIT_MS - 300);
+  expect(await coverReadyAt()).toBe(-1);
+  total = (log.removedAt - log.startedAt) / 1000 + log.filmStart;
+  expect(total, `scene lasted ${total}s`).toBeGreaterThanOrEqual(CINEMA_S - 0.03);
+  expect([log.crestSeen, log.ringSeen]).toEqual([false, false]);
+});
+
 test("a film ready during the CSS appearance takes it over at the same phase and keeps the approved 3.8 s from the first frame", async ({ page }) => {
   await recordCinema(page);
   const release = await holdCinema(page);
