@@ -1,0 +1,218 @@
+/* Christmas Mode decorates the native catalogue; it never replaces it.
+   Every layer below is absolutely positioned, ignores input and leaves the
+   court, its lighting, the PREVENTA EXCLUSIVA sign, the wall mural, the cover
+   art and every page exactly as the stock experience renders them. */
+/* Tablet/touch: scoped to the catalogue only (the root <html> also carries the
+   flag). :where() keeps the original specificity, so the cascade, and every
+   surface the approved look computes, stays exactly as before. */
+@media (min-width: 600px) and (max-width: 1023px), (orientation: landscape) and (hover: none) {
+  :where(.catalog-app)[data-christmas-mode] { background: #090a0b url('../../assets/desktop/padel-court-clean-wide.webp') center / cover no-repeat; }
+  :where(.catalog-app)[data-christmas-mode] > .magazine-stage { background: #08090b38; }
+}
+@media (min-width: 600px) and (orientation: portrait) and (hover: none) {
+  :where(.catalog-app)[data-christmas-mode] { background: #090a0b url('../../assets/desktop/padel-court-clean.webp') center / cover no-repeat; }
+  :where(.catalog-app)[data-christmas-mode] > .magazine-stage { background: #08090b38; }
+}
+
+.christmas-stage-decor, .christmas-cover-edge, .christmas-snow,
+.christmas-presale-hat, .christmas-presale-subtitle { pointer-events: none; user-select: none; }
+
+/* --- PREVENTA EXCLUSIVA (desktop sign and phone cover line): a velvet hat on
+   the P and a subtitle below. Both are out of flow, so every native headline
+   keeps its box, type and finish. The hat art (santa-hat-velvet.webp, 480 x
+   413) is the hat of the approved neon reference, matted to its alpha and
+   stored turned +7deg, so the -7deg below restores the reference tilt. Both
+   rules seat it as in the reference: cuff over the top of the stem, its
+   right end resting on the top curve of the bowl. ---------------------- */
+.christmas-presale-hat {
+  position: absolute;
+  z-index: 1;
+  max-width: none;
+  height: auto;
+  /* A short contact shadow under the cuff seats it on the P (the reference's
+     occlusion), then the soft cast shadow. */
+  filter: drop-shadow(0 .02em .018em #000e) drop-shadow(0 .045em .06em #0009);
+}
+/* Upright, in the headline's own family; never the italic/gold treatment. */
+.christmas-presale-subtitle {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  font-style: normal;
+  font-synthesis: none;
+  line-height: 1.25;
+  text-align: center;
+  text-indent: 0;
+  white-space: nowrap;
+}
+.christmas-presale-subtitle b { font-style: normal; }
+
+/* Desktop sign: the P starts the first span at the sign's left edge, below the
+   native 24px accent rule (2px + 22px margin). */
+.desktop-stage-presale > .christmas-presale-hat {
+  top: calc(24px - .031em);
+  left: -.149em;
+  width: .571em;
+  rotate: -7deg;
+}
+/* Lit like the sign: the words take the outline colour and bloom of PREVENTA,
+   StarVie those of EXCLUSIVA. */
+.desktop-stage-presale > .christmas-presale-subtitle {
+  top: calc(100% + .22em);
+  color: #f4f8ff;
+  -webkit-text-fill-color: currentColor;
+  font-size: .3em;
+  font-weight: 400;
+  letter-spacing: .04em;
+  text-shadow: 0 0 2px #f4f8ffaa, 0 0 7px #d4e5ff66, 0 0 18px #d4e5ff33, 0 2px 10px #000c;
+}
+.desktop-stage-presale > .christmas-presale-subtitle b {
+  color: #ffb4a5;
+  font-weight: 500;
+  text-shadow: 0 0 2px #ff4634, 0 0 8px #e64637cc, 0 0 20px #e6463766, 0 2px 10px #000c;
+}
+.desktop-stage-presale > .christmas-presale-subtitle::after {
+  content: '';
+  position: absolute;
+  top: calc(100% + .5em);
+  left: 27%;
+  width: 46%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent) 40%, #ffb4a5 52%, var(--accent) 64%, transparent);
+  box-shadow: 0 0 8px rgb(230 70 55 / .25);
+}
+
+/* Phone cover line: the hat sits first in the centred line with no offsets,
+   so its static position is the start of the P whatever the line width; it
+   is only shifted in em of the line. */
+.mobile-portrait-cover__presale > .christmas-presale-hat {
+  width: .623em;
+  translate: -.154em .085em;
+  rotate: -7deg;
+  /* The phone hat is a few pixels wide: the same seating, scaled up to show. */
+  filter: drop-shadow(0 .045em .035em #000e) drop-shadow(0 .06em .07em #0009);
+}
+/* Same pearl and red-metal finishes as the PREVENTA EXCLUSIVA line. */
+.mobile-portrait-cover__title > .christmas-presale-subtitle {
+  top: calc(100% + 1.4cqh);
+  color: #f3f4f6;
+  font-size: clamp(10px, min(3.1cqw, 2.15cqh), 14px);
+  font-weight: 500;
+  letter-spacing: .08em;
+}
+.mobile-portrait-cover__title > .christmas-presale-subtitle b { color: #ed4135; font-weight: 500; }
+@supports (background-clip: text) or (-webkit-background-clip: text) {
+  .mobile-portrait-cover__title > .christmas-presale-subtitle,
+  .mobile-portrait-cover__title > .christmas-presale-subtitle b {
+    background-clip: text; -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .mobile-portrait-cover__title > .christmas-presale-subtitle {
+    background-image: linear-gradient(180deg, #f8fafc 8%, #d7dfe6 38%, #b1bdc8 52%, #f3f6f9 72%, #c0cad4 100%);
+  }
+  .mobile-portrait-cover__title > .christmas-presale-subtitle b {
+    background-image: linear-gradient(180deg, #ff9a8c 8%, #ee5a4a 38%, #ce4034 54%, #fa7e6d 72%, #e34a3a 100%);
+  }
+}
+.mobile-court-experience.cover-active.cover-ready[data-book-transition="idle"] .mobile-portrait-cover__title > .christmas-presale-subtitle { animation-delay: 220ms; }
+
+/* --- Court floor: subtle snow, pine and warm light only in the two outer
+   corners, behind the book. The right piece mirrors the left one. ---------- */
+.christmas-stage-decor {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 0;
+  height: clamp(56px, 13dvh, 130px);
+}
+.christmas-stage-decor > i {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 100%;
+  aspect-ratio: 900 / 300;
+  background: url('./assets/festive-floor.webp') left bottom / 100% 100% no-repeat;
+}
+.christmas-stage-decor > i + i { left: auto; right: 0; scale: -1 1; }
+
+/* --- P1: one low margin strip inside the native cover surface. ------------- */
+.christmas-cover-edge {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 6;
+  aspect-ratio: 1920 / 300;
+  background: url('./assets/cover-edge.webp') center bottom / 100% 100% no-repeat;
+}
+/* The phone cover hides every other P1 child; the strip stays at its edge. */
+.catalog-app[data-christmas-mode].mobile-court-experience .pdf-page:has(> .mobile-portrait-cover) > .christmas-cover-edge { display: block; }
+
+/* --- Every leaf (interior, mobile special pages, cover and P39): a border
+   layer that never changes the leaf's metrics. ::after = snow edges and the
+   fine, dim light cord; ::before = tiny pine/bauble outer corners carrying the
+   brightest warm bulbs, away from texts and controls.
+   Keep each pseudo at <= 3 background layers: a fourth one measurably delays
+   the first painted frame (and the native cover title reveal) in Chromium. */
+[data-christmas-mode] :is(.catalog-leaf, .back-cover-physics-leaf[data-rear-bridge-page="cover"]) {
+  --xmas-c: clamp(28px, 4.8vw, 70px);
+  --xmas-corners: url('./assets/leaf-corners.webp');
+  --xmas-size: calc(2 * var(--xmas-c)) calc(2 * var(--xmas-c));
+  --xmas-bl: var(--xmas-corners) left calc(-1 * var(--xmas-c)) bottom calc(-1 * var(--xmas-c)) / var(--xmas-size) no-repeat;
+  --xmas-br: var(--xmas-corners) right calc(-1 * var(--xmas-c)) bottom calc(-1 * var(--xmas-c)) / var(--xmas-size) no-repeat;
+  --xmas-tl: var(--xmas-corners) left calc(-1 * var(--xmas-c)) top calc(-1 * var(--xmas-c)) / var(--xmas-size) no-repeat;
+  --xmas-tr: var(--xmas-corners) right calc(-1 * var(--xmas-c)) top calc(-1 * var(--xmas-c)) / var(--xmas-size) no-repeat;
+  --xmas-edge-opacity: 1;
+  --xmas-corner-opacity: 1;
+}
+[data-christmas-mode] :is(.catalog-leaf, .back-cover-physics-leaf[data-rear-bridge-page="cover"])::before,
+[data-christmas-mode] :is(.catalog-leaf, .back-cover-physics-leaf[data-rear-bridge-page="cover"])::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+}
+[data-christmas-mode] :is(.catalog-leaf, .back-cover-physics-leaf[data-rear-bridge-page="cover"])::after {
+  opacity: var(--xmas-edge-opacity);
+  background:
+    url('./assets/leaf-edge.svg') 0 0 / 100% 100% no-repeat,
+    radial-gradient(circle, #ffe7b0a0 0 .6px, #ffb24d30 1.4px, transparent 2.8px) left 19px bottom 2.1% / 54px 8px repeat-x;
+}
+[data-christmas-mode] :is(.catalog-leaf, .back-cover-physics-leaf[data-rear-bridge-page="cover"])::before {
+  opacity: var(--xmas-corner-opacity);
+  background: var(--xmas-bl), var(--xmas-br);
+}
+/* Spreads: only the outer corners of each page. */
+[data-christmas-mode] .page-flip-host[data-orientation="landscape"] .catalog-leaf.--left::before { background: var(--xmas-bl), var(--xmas-tl); }
+[data-christmas-mode] .page-flip-host[data-orientation="landscape"] .catalog-leaf.--right::before { background: var(--xmas-br), var(--xmas-tr); }
+[data-christmas-mode] .page-flip-host[data-orientation="portrait"] .catalog-leaf { --xmas-c: clamp(34px, 9.5vw, 66px); }
+/* Phone pages run their controls to the bottom edge: the cord sits on it. */
+[data-christmas-mode] .page-flip-host[data-orientation="portrait"] .catalog-leaf::after { background-position: 0 0, left 19px bottom .5%; }
+/* P1 has its own enhanced margin strip. The native desktop cover top stays
+   clean; the phone cover keeps only the thin top snow. */
+[data-christmas-mode] .catalog-leaf[data-book-index="0"]::before { content: none; }
+[data-christmas-mode] .catalog-leaf[data-book-index="0"]::after { clip-path: inset(0 0 50% 0); }
+[data-christmas-mode] .page-flip-host[data-orientation="landscape"] .catalog-leaf[data-book-index="0"]::after { content: none; }
+/* White and light layouts keep their printed margins: a lighter edge and
+   smaller warm accents. */
+[data-christmas-mode] .catalog-leaf:has(> .pdf-page > .pdf-page-image:is([data-catalog-page="4"], [data-catalog-page="5"],
+  [data-catalog-page="12"], [data-catalog-page="14"], [data-catalog-page="27"], [data-catalog-page="28"], [data-catalog-page="29"],
+  [data-catalog-page="30"], [data-catalog-page="31"], [data-catalog-page="32"], [data-catalog-page="33"], [data-catalog-page="34"],
+  [data-catalog-page="35"], [data-catalog-page="36"], [data-catalog-page="37"], [data-catalog-page="38"])) {
+  --xmas-c: clamp(22px, 3.3vw, 50px);
+  --xmas-edge-opacity: .5;
+  --xmas-corner-opacity: .88;
+}
+
+/* --- Falling snow: one global viewer layer, a direct child of .catalog-app
+   painted right after the stage. It spans exactly the stage box (below the
+   toolbar), never depends on the page, cover or section, and keeps one look
+   for the whole visit. Drawer, sign, logo flight, toolbar and dialogs keep
+   painting above it; its bottom fade clears the page controls and the phone
+   hint. Checkout hides it without unmounting, so it never restarts. ------- */
+.catalog-app > .christmas-stage-snow {
+  inset: var(--toolbar-height) 0 0;
+  mask-image: linear-gradient(#000 0 calc(100% - 190px), transparent calc(100% - 124px));
+  opacity: .86;
+}
+body:has(.checkout-backdrop) .christmas-stage-snow { visibility: hidden; }
+@media (forced-colors: active) {
+  .christmas-presale-subtitle, .christmas-presale-subtitle b { color: CanvasText; background: none; -webkit-text-fill-color: CanvasText; text-shadow: none; }
+}

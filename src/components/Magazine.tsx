@@ -7,6 +7,7 @@ import { useCommerce } from "../commerce/CommerceContext";
 import { PageFlipEngine, type PageFlipHandle } from "./PageFlipEngine";
 import { ProductModal } from "./ProductModal";
 import { DesktopStageBackground } from "./DesktopStageBackground";
+import { ChristmasAtmosphere, ChristmasStageDecor, christmasMode } from "./christmas/ChristmasMode";
 import { MobilePremiumProductPage } from "./mobile/MobilePremiumProductPage";
 import { MobileCourtBackground } from "./mobile/MobileCourtBackground";
 import { MobileAccessoriesIndex, MobileAccessoryProductPage, MobileAccessoryPairPage } from "./mobile/MobileAccessories";
@@ -753,6 +754,7 @@ export function Magazine({ catalog, initialOriginalPage = 1 }: MagazineProps) {
       className={`catalog-app ${portraitPhone ? "mobile-court-experience" : ""} ${coverReady ? "cover-ready" : ""} ${visualCoverActive ? "cover-active" : ""} ${visualCoverActive && orientation === "landscape" ? "is-cover" : ""} ${backCoverState === "closed" ? "back-cover-closed" : ""}`}
       data-book-transition={bookTransition?.kind ?? "idle"}
       data-orientation={orientation}
+      data-christmas-mode={christmasMode ? "true" : undefined}
       data-back-cover-state={backCoverState}
       inert={exportOpen}
       data-transition-direction={bookTransition?.kind === "section"
@@ -760,6 +762,7 @@ export function Magazine({ catalog, initialOriginalPage = 1 }: MagazineProps) {
         : bookTransition?.kind === "edge-enter-collection" ? "forward" : undefined}
     >
       <DesktopStageBackground book={{ activeIndex, backCoverState, transition: bookTransition, ready: coverReady }} />
+      <ChristmasStageDecor />
       {portraitPhone ? <MobileCourtBackground variant="stage" /> : null}
       <header className="catalog-toolbar">
         <div className="toolbar-left">
@@ -981,6 +984,7 @@ export function Magazine({ catalog, initialOriginalPage = 1 }: MagazineProps) {
           </div>
         ) : null}
       </section>
+      <ChristmasAtmosphere />
 
       {modalProduct ? (
         <ProductModal

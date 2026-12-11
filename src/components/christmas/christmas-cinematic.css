@@ -1,0 +1,149 @@
+/* Frozen Star intro. Everything is scoped under .xc-root; motion is transform/opacity only. */
+.xc-root {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  isolation: isolate;
+  contain: strict;
+  /* Vignette and cold mist are baked into one static background; snow falls on the effects canvas. */
+  background:
+    radial-gradient(ellipse at center, transparent 50%, #000000b8 100%),
+    radial-gradient(ellipse 34% 26% at 28% 38%, #8fb3d61c, transparent 70%),
+    radial-gradient(ellipse 30% 24% at 74% 64%, #c8d8ea14, transparent 70%),
+    radial-gradient(ellipse 22% 18% at 60% 22%, #9fb7d010, transparent 70%),
+    radial-gradient(ellipse at 50% 48%, #1a0b10 0, #0d090c 34%, #040405 74%);
+}
+
+.xc-root * {
+  box-sizing: border-box;
+  pointer-events: none;
+  user-select: none;
+}
+
+.xc-root img,
+.xc-root canvas {
+  display: block;
+  margin: 0;
+  max-width: none;
+  max-height: none;
+}
+
+.xc-root .xc-world {
+  position: absolute;
+  inset: 0;
+}
+
+.xc-root .xc-world { will-change: transform; }
+
+/* Red light streaks: a hot core line inside a soft red glow. */
+.xc-root .xc-streak {
+  position: absolute;
+  left: -30%;
+  width: 160%;
+  height: 96px;
+  margin-top: -48px;
+  opacity: 0;
+  background:
+    radial-gradient(ellipse 50% 3% at 50% 50%, #ffd9cfd9, transparent 100%),
+    radial-gradient(ellipse 46% 24% at 50% 50%, #ff23237a, transparent 100%);
+  will-change: transform, opacity;
+}
+
+.xc-root .xc-halo,
+.xc-root .xc-flash,
+.xc-root .xc-ring {
+  position: absolute;
+  border-radius: 50%;
+  opacity: 0;
+  translate: -50% -50%;
+  will-change: transform, opacity;
+}
+
+.xc-root .xc-halo-cold { background: radial-gradient(circle, #cfe6ff47 0, #7fa6cf1f 34%, transparent 66%); }
+.xc-root .xc-halo-hot { background: radial-gradient(circle, #ff2b2bb8 0, #c8101a59 28%, #7a081014 50%, transparent 66%); }
+
+.xc-root .xc-flash {
+  background: radial-gradient(circle, #fff7f0 0, #ffd8c8e0 9%, #ff4a3a7a 26%, transparent 58%);
+}
+
+.xc-root .xc-ring {
+  border: 2px solid #ffe1d6;
+  box-shadow: 0 0 26px #ff3b2a, inset 0 0 20px #ff5a3a;
+}
+
+/* The star group: the official red star (revealed) under the ice canvas. */
+.xc-root .xc-star {
+  position: absolute;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.xc-root .xc-star-crop {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  will-change: transform;
+}
+
+.xc-root .xc-star-red {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: auto;
+  height: 100%;
+  opacity: 0;
+  filter: drop-shadow(0 0 18px #ff1e2a73);
+}
+
+.xc-root .xc-ice,
+.xc-root .xc-fx,
+.xc-root .xc-lockup {
+  position: absolute;
+}
+
+.xc-root .xc-ice { will-change: transform, opacity; }
+.xc-root .xc-fx { left: 0; top: 0; }
+
+/* Official lockup: wall-logo wordmark (its own star hidden; the travelling star takes its place) + cover tagline. */
+.xc-root .xc-wordmark {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  -webkit-mask-image: linear-gradient(90deg, transparent 18.4%, #000 18.5%);
+  mask-image: linear-gradient(90deg, transparent 18.4%, #000 18.5%);
+  will-change: transform, opacity;
+}
+
+.xc-root .xc-tagline {
+  position: absolute;
+  left: 17.953%;
+  top: 82.043%;
+  width: 81.997%;
+  height: auto;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.xc-root .xc-glint {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
+.xc-root .xc-glint i {
+  position: absolute;
+  top: -10%;
+  bottom: -10%;
+  left: 0;
+  width: 16%;
+  opacity: 0;
+  background: linear-gradient(100deg, transparent 20%, #ffffff80 44%, #fff 50%, #ffffff80 56%, transparent 80%);
+  will-change: transform;
+}

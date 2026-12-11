@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 test("desktop: desprendimiento, vuelo inverso, reapertura y navegación", async ({ page, isMobile }, testInfo) => {
   test.skip(isMobile, "La animación solo se habilita en desktop");
@@ -150,11 +150,15 @@ test("desktop: contratapa no deja mural residual y reabre sin reiniciar el libro
   await expect(page.getByTestId("page-indicator")).toContainText("37–38");
 });
 
-test("mobile: comparte el asset mural sin activar capas de vuelo desktop", async ({ page, isMobile }) => {
-  test.skip(!isMobile, "Control de mobile");
-  const logoRequests: string[] = [];
-  page.on("request", request => { if (request.resourceType() === "image" && request.url().includes("starvie-wall-logo")) logoRequests.push(request.url()); });
-  await page.goto("/");
+/** Requests for the shared wall-logo asset (mural, arrival crest and cinematic all use the same file). */
+function recordWallLogo(page: Page) {
+  const requests: string[] = [];
+  page.on("request", request => { if (request.resourceType() === "image" && request.url().includes("starvie-wall-logo")) requests.push(request.url()); });
+  return requests;
+}
+
+/** Same phone journey in both modes: portrait leaves turn natively and no desktop flight layer ever activates. */
+async function mobileMuralJourney(page: Page) {
   const app = page.locator(".catalog-app");
   await expect(app).toHaveClass(/cover-ready/);
   for (const name of ["Página siguiente", "Página anterior", "Página siguiente"]) {
@@ -165,5 +169,43 @@ test("mobile: comparte el asset mural sin activar capas de vuelo desktop", async
     await expect(app).not.toHaveAttribute("data-desktop-logo-flight");
   }
   await expect(page.locator('.mobile-court-scene--lineup')).toBeVisible();
+}
+
+// The campaign calendar turns Christmas Mode on by itself in December, so each mode is requested explicitly.
+test("mobile (Christmas Mode off): comparte el asset mural sin activar capas de vuelo desktop", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "Control de mobile");
+  const logoRequests = recordWallLogo(page);
+  await page.goto("/?christmas=0");
+  await expect(page.locator(".catalog-app")).not.toHaveAttribute("data-christmas-mode");
+  await expect(page.locator(".christmas-arrival")).toHaveCount(0);
+  await mobileMuralJourney(page);
   expect(logoRequests).toHaveLength(1); // One cached decorative asset shared by portrait leaves.
+});
+
+test("mobile (Christmas Mode on): la intro navideña se salta y el mural comparte el mismo asset", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "Control de mobile");
+  const logoRequests = recordWallLogo(page);
+  await page.addInitScript(() => {
+    const log = { added: 0, removed: 0 };
+    (window as unknown as { __arrival: typeof log }).__arrival = log;
+    new MutationObserver(records => {
+      for (const record of records) {
+        for (const node of record.addedNodes) if ((node as Element).classList?.contains("christmas-arrival")) log.added += 1;
+        for (const node of record.removedNodes) if ((node as Element).classList?.contains("christmas-arrival")) log.removed += 1;
+      }
+    }).observe(document, { childList: true, subtree: true });
+  });
+  const arrival = page.locator(".christmas-arrival");
+  // Motion allowed: the intro is enabled and shown, then skipped with Esc.
+  await page.goto("/?christmas=1", { waitUntil: "commit" });
+  await expect(page.getByRole("button", { name: "Saltar", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(arrival).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { __arrival: { added: number; removed: number } }).__arrival)).toEqual({ added: 1, removed: 1 });
+  await expect(page.locator(".catalog-app")).toHaveAttribute("data-christmas-mode", "true");
+  await mobileMuralJourney(page);
+  await expect(arrival).toHaveCount(0);
+  // Intro and mural reuse one logo file; how often it is fetched depends on the cache, not on the journey.
+  expect(logoRequests.length).toBeGreaterThanOrEqual(1);
+  expect(new Set(logoRequests).size).toBe(1);
 });

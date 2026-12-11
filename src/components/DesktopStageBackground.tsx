@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { closedCover, containLogo, DESKTOP_STAGE_QUERY, frontCoverLogo, logoFlightFrames, logoInkFrames,
   resolveLogoFlight, type ClosedCover, type LogoBookState, type LogoFlight } from "./desktopLogoFlight";
+import { ChristmasPresaleDecor } from "./christmas/ChristmasMode";
 import "./desktop-stage.css";
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
@@ -163,7 +164,7 @@ export function DesktopStageBackground({ book }: { book: LogoBookState }) {
         <div className="desktop-stage-background__wall-mark" />
       </div>
     </div>
-    <p className="desktop-stage-presale"><span>PREVENTA</span>{" "}<span>EXCLUSIVA</span></p>
+    <p className="desktop-stage-presale"><span>PREVENTA</span>{" "}<span>EXCLUSIVA</span><ChristmasPresaleDecor /></p>
     <div ref={flightRef} className="desktop-logo-flight" aria-hidden="true">
       <div ref={flyingRef} className="desktop-logo-flight__logo" />
     </div>

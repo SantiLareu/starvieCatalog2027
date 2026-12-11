@@ -7,10 +7,145 @@
     <meta name="description" content="Catálogo digital interactivo StarVie 2027" />
     <link rel="icon" href="data:," />
     <link rel="preload" as="image" href="/catalog/pages/page-01.webp" fetchpriority="high" />
+    <meta name="starvie-christmas-mode" content="auto" />
+    <meta name="starvie-christmas-intro" content="" />
+    <link rel="stylesheet" href="/src/components/christmas/arrival.css" />
     <title>StarVie 2027</title>
   </head>
   <body>
+    <template id="christmas-arrival-template">
+      <div class="christmas-arrival">
+        <div class="christmas-arrival__stage" aria-hidden="true">
+          <div class="christmas-snow"><span></span><span></span><span></span></div>
+          <div class="christmas-arrival__crest">
+            <span class="christmas-arrival__ring"></span>
+            <span class="christmas-arrival__sparks"></span>
+            <img src="/src/assets/desktop/starvie-wall-logo.webp" alt="StarVie" width="2000" height="449" />
+          </div>
+        </div>
+        <button type="button" class="christmas-arrival__skip">Saltar</button>
+      </div>
+    </template>
+    <!-- Frozen Star tagline (from the official cover lockup): inert until the cinematic is chosen, so mode off and reduced motion never fetch it. -->
+    <template id="christmas-cinema-template">
+      <img src="/src/components/christmas/intro-assets/starvie-tagline-2027.webp" alt="" width="617" height="32" fetchpriority="high" />
+    </template>
     <div id="root"></div>
+    <script>
+      // Resolve before the app bundle: refreshes do not need to wait for React.
+      (() => {
+        const params = new URLSearchParams(location.search);
+        if (location.pathname === "/viewer-lab" || params.has("viewer-lab")) return;
+        const override = params.get("christmas");
+        // Shipped switch: "auto" (campaign calendar), "on" or "off" (forced). ?christmas=1/0 always wins.
+        const setting = document.querySelector('meta[name="starvie-christmas-mode"]').content.trim();
+        // Campaign calendar: December 2026 in Argentina time. Argentina keeps UTC-03 all year (no DST on these dates),
+        // so local midnight of 1 Dec 2026 and of 1 Jan 2027 are 03:00 UTC: absolute instants, whatever the browser time zone.
+        // Checked once per document load; no timer ever switches or reloads an open page (an ongoing checkout is never cut).
+        const now = Date.now();
+        const inCampaign = now >= Date.UTC(2026, 11, 1, 3) && now < Date.UTC(2027, 0, 1, 3);
+        const defaultOn = setting === "on" || (setting === "auto" && inCampaign);
+        if (override !== "1" && (override === "0" || !defaultOn)) return;
+        document.documentElement.dataset.christmasMode = "true";
+        const motion = matchMedia("(prefers-reduced-motion: reduce)");
+        if (motion.matches) return;
+        // Subtract elapsed document time, and do not replay a cancelled splash.
+        const elapsed = Math.floor(performance.now());
+        const duration = 1700;
+        // Latest document time at which the GSAP cinematic may still start; past it, the logo arrival stays.
+        const cinemaReadyBy = 1000;
+        if (elapsed >= duration) return;
+        const arrival = document.getElementById("christmas-arrival-template").content.firstElementChild.cloneNode(true);
+        const stage = arrival.querySelector(".christmas-arrival__stage");
+        arrival.style.setProperty("--arrival-duration", `${duration}ms`);
+        arrival.style.setProperty("--arrival-offset", `-${elapsed}ms`);
+        let clip = null;
+        let done = false;
+        let decision = 0;
+        let stopCinema = null;
+        // Every exit (end, skip, Esc, reduced motion, deadline) removes the node once; nothing re-adds it.
+        const finish = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(deadline);
+          clearTimeout(decision);
+          delete window.__starvieChristmasCinema;
+          motion.removeEventListener("change", onMotion);
+          document.removeEventListener("keydown", onKey);
+          if (clip) { clip.pause(); clip.removeAttribute("src"); clip.load(); }
+          if (stopCinema) stopCinema();
+          arrival.remove();
+        };
+        const onMotion = (event) => { if (event.matches) finish(); };
+        const onKey = (event) => { if (event.key === "Escape") finish(); };
+        let deadline = setTimeout(finish, duration - elapsed);
+        // The logo animation ends the arrival, unless the cinematic replaced it (its removal cancels that animation).
+        const onLogoEnd = (event) => { if (event.target === arrival && arrival.dataset.arrivalCinema !== "playing") finish(); };
+        arrival.addEventListener("animationend", onLogoEnd);
+        arrival.addEventListener("animationcancel", onLogoEnd);
+        arrival.querySelector(".christmas-arrival__skip").addEventListener("click", finish);
+        motion.addEventListener("change", onMotion);
+        document.addEventListener("keydown", onKey);
+        // Optional same-origin, muted intro clip; empty meta means no element and no request.
+        // It is shown only once playing; the logo keeps the last beat, or the whole splash on failure.
+        const source = document.querySelector('meta[name="starvie-christmas-intro"]').content.trim();
+        let url = null;
+        try { url = source && new URL(source, location.href); } catch { url = null; }
+        if (url && url.origin === location.origin) {
+          clip = Object.assign(document.createElement("video"), { className: "christmas-arrival__clip", muted: true, defaultMuted: true, playsInline: true, preload: "auto", disablePictureInPicture: true });
+          const fail = () => {
+            if (done || !clip.isConnected) return;
+            arrival.dataset.arrivalMedia = "failed";
+            clip.remove();
+          };
+          clip.addEventListener("playing", () => {
+            if (done) return;
+            arrival.style.setProperty("--arrival-beat-offset", `-${Math.floor(performance.now())}ms`);
+            arrival.dataset.arrivalMedia = "playing";
+          }, { once: true });
+          clip.addEventListener("error", fail);
+          clip.src = url.href;
+          stage.prepend(clip);
+          clip.play().catch(fail);
+        } else if (elapsed < cinemaReadyBy) {
+          // GSAP cinematic, loaded by christmasCinematicLoader.ts: no logo while pending; its assets decode first.
+          // A failed asset or module, or no start by cinemaReadyBy, keeps the logo arrival with its 1.7 s deadline.
+          arrival.dataset.arrivalCinema = "pending";
+          const fallback = () => {
+            if (done || arrival.dataset.arrivalCinema !== "pending") return;
+            clearTimeout(decision);
+            delete window.__starvieChristmasCinema;
+            arrival.dataset.arrivalCinema = "fallback";
+          };
+          const assets = [...document.importNode(document.getElementById("christmas-cinema-template").content, true).children];
+          for (const asset of assets) asset.addEventListener("error", fallback, { once: true });
+          decision = setTimeout(fallback, cinemaReadyBy - elapsed);
+          window.__starvieChristmasCinema = {
+            assets,
+            logo: arrival.querySelector(".christmas-arrival__crest img"),
+            stage,
+            start(play, length) {
+              if (done || arrival.dataset.arrivalCinema !== "pending") return false;
+              // Same document clock as `elapsed`: a stalled main thread can run this before the overdue
+              // decision timer, so an overdue start falls back now and keeps the 1.7 s deadline untouched.
+              if (performance.now() >= cinemaReadyBy) { fallback(); return false; }
+              clearTimeout(decision);
+              clearTimeout(deadline);
+              delete window.__starvieChristmasCinema;
+              arrival.dataset.arrivalCinema = "playing";
+              try { stopCinema = play(finish); } catch { finish(); return true; }
+              // The film ends itself on its timeline's completion. This watchdog only guards a stalled film: it is armed
+              // once play() has built its frames and started the timeline, and outlasts the film's own length by 600 ms.
+              deadline = setTimeout(finish, length + 600);
+              return true;
+            },
+            fail: fallback,
+          };
+        }
+        document.body.prepend(arrival);
+      })();
+    </script>
+    <script type="module" src="/src/components/christmas/christmasCinematicLoader.ts"></script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -2,6 +2,7 @@ import { useRef } from "react";
 import type { CatalogPage } from "../types/catalog";
 import { hotspotsForPage, selectLiveHotspots } from "../data/CatalogData";
 import { CoverIntro } from "./CoverIntro";
+import { ChristmasCoverEdge } from "./christmas/ChristmasMode";
 import { MobilePortraitCover } from "./mobile/MobilePortraitCover";
 import { HotspotLayer } from "./HotspotLayer";
 import { PagePriceOverlay, pagePriceTargets, usePageVisible } from "./PagePriceTag";
@@ -57,6 +58,7 @@ export function PdfPage({
             height={page.height}
           />
           <MobilePortraitCover />
+          <ChristmasCoverEdge />
         </>
       ) : null}
       {pageHotspots.length > 0 ? (
