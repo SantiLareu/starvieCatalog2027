@@ -392,6 +392,30 @@ test.describe("ficha mobile: visor a pantalla completa", () => {
     await expect(sheet.getByRole("group", { name: "Visor ampliable de la imagen del producto" })).toBeVisible();
   });
 
+  test("un dedo apoyado en la foto durante el giro no la bloquea: al volver a vertical, el siguiente toque abre el visor", async ({ page, context }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const sheet = await openSheet(page, "black voltage", 36);
+    const hero = sheet.locator(".product-image-hero");
+    const box = (await hero.boundingBox())!;
+    const finger = { id: 0, x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    const cdp = await context.newCDPSession(page);
+    try {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [finger] });
+      await page.setViewportSize({ width: 844, height: 390 });
+      await expect(hero).toHaveCount(0);
+      // The finger lifts over the landscape sheet (not the backdrop), so the unmounted photo never sees its pointerup.
+      expect(await page.evaluate(([x, y]) => Boolean(document.elementFromPoint(x, y)?.closest(".product-modal")), [finger.x, finger.y])).toBe(true);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    } finally {
+      await cdp.detach();
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(hero).toHaveAccessibleName(/imagen 1 de 5/);
+    await hero.tap();
+    await expect(page.getByRole("dialog", { name: /Visor de imágenes/ })).toHaveAttribute("data-phase", "open");
+    await expect(page.locator(".product-modal[role='dialog']")).toHaveAttribute("inert", "");
+  });
+
   test("si GSAP no carga, el visor abre y cierra con corte directo", async ({ page }) => {
     await page.route(/\/gsap(\.js)?(\?|$)|\/gsap\/|deps\/gsap/, route => route.abort());
     await page.setViewportSize({ width: 390, height: 844 });

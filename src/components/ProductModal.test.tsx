@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { ProductModal, assetUrl } from "./ProductModal";
 import { MOBILE_PILOT_QUERY } from "./mobile/mobilePilot";
 import { DistributorProvider } from "../commerce/distributor/DistributorContext";
@@ -520,6 +520,17 @@ function touch(target: Element, type: "pointerDown" | "pointerMove" | "pointerUp
   fireEvent[type](target, { pointerId, pointerType: "touch", isPrimary: pointerId === 1, clientX: x, clientY: y, button: 0 });
 }
 
+/** jsdom has no HTMLImageElement.decode: the viewer's original stays pending, the optimized photo stays shown. */
+function pendingImageDecode() {
+  const proto = HTMLImageElement.prototype as { decode?: () => Promise<void> };
+  const own = Object.getOwnPropertyDescriptor(proto, "decode");
+  proto.decode = () => new Promise<void>(() => {});
+  onTestFinished(() => {
+    if (own) Object.defineProperty(proto, "decode", own);
+    else delete proto.decode;
+  });
+}
+
 function drag(target: Element, pointerId: number, from: [number, number], to: [number, number]) {
   touch(target, "pointerDown", pointerId, ...from);
   for (let step = 1; step <= 4; step += 1) {
@@ -695,6 +706,64 @@ describe("ProductModal mobile: miniaturas y visor a pantalla completa", () => {
     drag(hero(2), 1, [150, 200], [153, 204]);
     fireEvent.click(hero(2), { detail: 1 });
     expect(viewer()).toHaveTextContent("02 / 03");
+  });
+
+  it("un toque que queda a medias al girar a horizontal no bloquea la foto: al volver, el siguiente toque abre el visor y el pellizco sigue sin abrir", () => {
+    phone = mockPhone();
+    pendingImageDecode();
+    render(<ProductModal {...props} product={threeImages} />);
+    touch(hero(1), "pointerDown", 1, 150, 200);
+    touch(hero(1), "pointerMove", 1, 120, 201);
+    phone.rotate(false);
+    expect(screen.queryByRole("button", { name: /Ampliar/ })).toBeNull();
+    phone.rotate(true);
+
+    // The first finger may still rest on the screen (non-primary new pointer): a fresh tap on the new photo opens.
+    touch(hero(1), "pointerDown", 2, 160, 210);
+    touch(hero(1), "pointerUp", 2, 161, 211);
+    fireEvent.click(hero(1), { detail: 1 });
+    expect(viewer()).toHaveTextContent("01 / 03");
+    fireEvent.click(screen.getByRole("button", { name: "Cerrar visor" }));
+    expect(screen.queryByRole("dialog", { name: /Visor de imágenes/ })).toBeNull();
+
+    touch(hero(1), "pointerDown", 3, 150, 200);
+    touch(hero(1), "pointerDown", 4, 210, 200);
+    touch(hero(1), "pointerUp", 3, 150, 200);
+    touch(hero(1), "pointerUp", 4, 210, 200);
+    fireEvent.click(hero(1), { detail: 1 });
+    expect(screen.queryByRole("dialog", { name: /Visor de imágenes/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Ver imagen 1" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("un deslizamiento que pierde la captura o se cancela termina ahí: no cambia de foto, su clic tardío no abre y el siguiente toque sí", () => {
+    phone = mockPhone();
+    pendingImageDecode();
+    render(<ProductModal {...props} product={threeImages} />);
+    touch(hero(1), "pointerDown", 1, 240, 200);
+    touch(hero(1), "pointerMove", 1, 200, 201);
+    expect(hero(1)).toHaveAttribute("data-dragging");
+    fireEvent.lostPointerCapture(hero(1), { pointerId: 1, pointerType: "touch" });
+    expect(hero(1)).not.toHaveAttribute("data-dragging");
+    expect(hero(1).style.getPropertyValue("--product-hero-drag")).toBe("");
+    touch(hero(1), "pointerUp", 1, 150, 201);
+    fireEvent.click(hero(1), { detail: 1 });
+    expect(screen.queryByRole("dialog", { name: /Visor de imágenes/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Ver imagen 1" })).toHaveAttribute("aria-pressed", "true");
+
+    touch(hero(1), "pointerDown", 2, 160, 210);
+    touch(hero(1), "pointerUp", 2, 160, 210);
+    fireEvent.click(hero(1), { detail: 1 });
+    expect(viewer()).toHaveTextContent("01 / 03");
+    fireEvent.click(screen.getByRole("button", { name: "Cerrar visor" }));
+
+    touch(hero(1), "pointerDown", 3, 150, 200);
+    touch(hero(1), "pointerCancel", 3, 150, 260);
+    fireEvent.click(hero(1), { detail: 1 });
+    expect(screen.queryByRole("dialog", { name: /Visor de imágenes/ })).toBeNull();
+    touch(hero(1), "pointerDown", 4, 160, 210);
+    touch(hero(1), "pointerUp", 4, 160, 210);
+    fireEvent.click(hero(1), { detail: 1 });
+    expect(viewer()).toHaveTextContent("01 / 03");
   });
 
   it("girar a horizontal con el visor abierto lo desmonta y devuelve la ficha original intacta", () => {

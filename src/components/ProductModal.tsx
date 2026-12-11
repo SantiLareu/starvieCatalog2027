@@ -212,6 +212,17 @@ export function ProductModal({ product, pageSrc, cartQty, onAdd, onClose }: Prod
   }, [isPhone, resetImageView]);
 
   useEffect(() => {
+    if (!isPhone) return;
+    // Rotating out unmounts the sheet photo mid-press: its pointerup never comes back, so the
+    // press ends cancelled here (a late click stays swallowed; the next press starts clean).
+    return () => {
+      if (!heroPressRef.current) return;
+      heroPressRef.current = null;
+      heroSuppressRef.current = true;
+    };
+  }, [isPhone]);
+
+  useEffect(() => {
     const rail = railRef.current;
     if (!isPhone || !rail) return;
     const update = () => {
@@ -462,7 +473,8 @@ export function ProductModal({ product, pageSrc, cartQty, onAdd, onClose }: Prod
     if (!press || press.pointerId !== event.pointerId) return;
     heroPressRef.current = null;
     setHeroDrag(null);
-    const cancelled = event.type === "pointercancel";
+    // pointercancel or lost capture before pointerup: the browser ended the press, not the finger.
+    const cancelled = event.type !== "pointerup";
     if (cancelled) heroSuppressRef.current = true;
     const outcome = endPress(press, { cancelled, canSwipe: true });
     if (outcome === "next" && selectedPosition < visible.length - 1) selectNext();
@@ -581,6 +593,7 @@ export function ProductModal({ product, pageSrc, cartQty, onAdd, onClose }: Prod
                 onPointerMove={handleHeroPointerMove}
                 onPointerUp={finishHeroPress}
                 onPointerCancel={finishHeroPress}
+                onLostPointerCapture={finishHeroPress}
               >
                 <ProductGalleryImage
                   key={product.id}
