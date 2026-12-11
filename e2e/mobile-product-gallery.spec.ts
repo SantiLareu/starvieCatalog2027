@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Locator, type Page, type Route } from "@playwright/test";
 
 /**
  * Ficha mobile (prototipo aprobado design/mobile-product-gallery/01-photo-first-gallery.html):
@@ -407,6 +407,63 @@ test.describe("ficha mobile: visor a pantalla completa", () => {
     await expect(sheet).not.toHaveAttribute("inert", "");
     await expect(sheet.locator("[data-lifted]")).toHaveCount(0);
     await expect(hero).toBeFocused();
+  });
+
+  test("si GSAP queda colgado, cerrar no lo espera, el visor abre con corte directo y un GSAP tardío no anima ni reabre nada", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    const gsapRequest = /\/gsap(\.js)?(\?|$)|\/gsap\/|deps\/gsap/;
+    const held: Route[] = [];
+    let released = false;
+    await page.route(gsapRequest, route => (released ? route.continue() : void held.push(route)));
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      const sheet = await openSheet(page, "raptor+", 17);
+      await expect.poll(() => held.length, { message: "la carga de GSAP quedó colgada" }).toBeGreaterThan(0);
+      const hero = sheet.locator(".product-image-hero");
+      const viewer = page.getByRole("dialog", { name: "Visor de imágenes: Raptor+" });
+      const stage = viewer.locator(".product-lightbox__stage");
+      const expectSheetBack = async () => {
+        await expect(page.locator(".product-lightbox"), "cierra al instante").toHaveCount(0, { timeout: 1_000 });
+        await expect(sheet).not.toHaveAttribute("inert", "");
+        await expect(sheet.locator("[data-lifted]")).toHaveCount(0);
+        await expect(hero).toBeFocused();
+      };
+      for (const dismiss of [() => page.keyboard.press("Escape"), () => viewer.getByRole("button", { name: "Cerrar visor" }).tap()]) {
+        await hero.tap();
+        await expect(viewer).toHaveAttribute("data-phase", "opening");
+        await dismiss();
+        await expectSheetBack();
+      }
+
+      await hero.tap();
+      await expect(viewer, "pasado el límite de espera abre sin animación").toHaveAttribute("data-phase", "open", { timeout: 2_000 });
+      await expect(viewer.getByRole("button", { name: "Cerrar visor" })).toBeFocused();
+      await expect(sheet).toHaveAttribute("inert", "");
+      await viewer.getByRole("button", { name: "Imagen siguiente" }).tap();
+      await expect(viewer).toHaveText(/02 \/ 04/);
+      await viewer.getByRole("button", { name: "Acercar imagen" }).tap();
+      await expect(stage).toHaveAttribute("data-zoom", "1.50");
+
+      await startSampling(page);
+      const late = page.waitForResponse(gsapRequest);
+      released = true;
+      await Promise.all(held.splice(0).map(route => route.continue().catch(() => undefined)));
+      await late;
+      await page.waitForTimeout(500);
+      const samples = await stopSampling(page);
+      expect(samples.filter(sample => sample.visible || sample.lifted || sample.phase !== "open"), "GSAP tardío no anima ni reabre").toEqual([]);
+      await expect(page.locator(".product-lightbox")).toHaveCount(1);
+      await expect(stage).toHaveAttribute("data-zoom", "1.50");
+      await expect(viewer).toHaveText(/02 \/ 04/);
+      await viewer.getByRole("button", { name: "Cerrar visor" }).tap();
+      await expectSheetBack();
+      await expect(sheet.getByRole("button", { name: "Ver imagen 2" })).toHaveAttribute("aria-pressed", "true");
+      expect(errors).toEqual([]);
+    } finally {
+      released = true;
+      await Promise.all(held.splice(0).map(route => route.abort().catch(() => undefined)));
+    }
   });
 });
 

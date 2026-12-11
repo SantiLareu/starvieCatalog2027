@@ -68,14 +68,17 @@ type ProductLightboxProps = {
 };
 
 const EASE = "power3.out";
+/** Longest the opening waits for GSAP before the viewer snaps open instead. */
+const OPEN_WAIT_MS = 500;
 let gsapPromise: Promise<Gsap | null> | null = null;
+let readyGsap: Gsap | null = null;
 
-/** GSAP loads only for phones; a failed load means the viewer snaps open and closed. */
+/** GSAP loads only for phones; a failed or stalled load means the viewer snaps open and closed. */
 export function loadGalleryMotion(): Promise<Gsap | null> {
   gsapPromise ??= import("gsap").then(
     module => {
       module.gsap.ticker.tick();
-      return module.gsap;
+      return (readyGsap = module.gsap);
     },
     () => {
       gsapPromise = null;
@@ -197,8 +200,12 @@ export function ProductLightbox({
     const run = ++runRef.current;
     closeButtonRef.current?.focus({ preventScroll: true });
     sheetRef.current?.setAttribute("inert", "");
+    let timer: number | undefined;
     if (phaseRef.current === "opening") {
-      void loadGalleryMotion().then(gsap => {
+      const stalled = new Promise<null>(resolve => { timer = window.setTimeout(resolve, OPEN_WAIT_MS, null); });
+      // Settles once: GSAP arriving after the wait never starts a transition.
+      void Promise.race([loadGalleryMotion(), stalled]).then(gsap => {
+        window.clearTimeout(timer);
         if (run !== runRef.current) return;
         const source = sourceRef.current;
         const frame = frameRef.current;
@@ -238,6 +245,7 @@ export function ProductLightbox({
       });
     }
     return () => {
+      window.clearTimeout(timer);
       runRef.current += 1;
       timelineRef.current?.kill();
       timelineRef.current = null;
@@ -263,29 +271,24 @@ export function ProductLightbox({
       setLifted(false);
       onClosedRef.current();
     };
-    if (prefersReducedMotion() || !from || !from.width) {
+    // Closing never waits for GSAP: without a loaded copy the viewer snaps shut.
+    const gsap = readyGsap;
+    const source = sourceRef.current;
+    const to = gsap && source && !prefersReducedMotion() ? boxOf(source) : null;
+    if (!gsap || !from || !from.width || !to || !to.width) {
       finish();
       return;
     }
     setPhase("closing");
-    void loadGalleryMotion().then(gsap => {
-      if (run !== runRef.current) return;
-      const source = sourceRef.current;
-      const to = source ? boxOf(source) : null;
-      if (!gsap || !to || !to.width) {
-        finish();
-        return;
-      }
-      if (!flying) startFlight(to, src);
-      else Object.assign(flying.style, { left: `${to.left}px`, top: `${to.top}px`, width: `${to.width}px`, height: `${to.height}px` });
-      setLifted(true);
-      timelineRef.current = gsap.timeline({ onComplete: finish })
-        .to(controls(), { opacity: 0, duration: 0.12, ease: "power1.out" }, 0)
-        .to(backdropRef.current, { opacity: 0, duration: 0.18, ease: "power1.out" }, 0.04)
-        .fromTo(flyRef.current, { ...placedAt(from, to), transformOrigin: "0 0", boxShadow: "0 0 0 rgba(0,0,0,0.48)" }, {
-          x: 0, y: 0, scaleX: 1, scaleY: 1, duration: 0.22, ease: EASE,
-        }, 0);
-    });
+    if (!flying) startFlight(to, src);
+    else Object.assign(flying.style, { left: `${to.left}px`, top: `${to.top}px`, width: `${to.width}px`, height: `${to.height}px` });
+    setLifted(true);
+    timelineRef.current = gsap.timeline({ onComplete: finish })
+      .to(controls(), { opacity: 0, duration: 0.12, ease: "power1.out" }, 0)
+      .to(backdropRef.current, { opacity: 0, duration: 0.18, ease: "power1.out" }, 0.04)
+      .fromTo(flyRef.current, { ...placedAt(from, to), transformOrigin: "0 0", boxShadow: "0 0 0 rgba(0,0,0,0.48)" }, {
+        x: 0, y: 0, scaleX: 1, scaleY: 1, duration: 0.22, ease: EASE,
+      }, 0);
   }, [setLifted, setPhase, sheetRef, sourceRef, startFlight]);
 
   useImperativeHandle(ref, () => ({ close }), [close]);
