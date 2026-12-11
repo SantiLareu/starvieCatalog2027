@@ -20,7 +20,9 @@ import {
 } from "../commerce/distributor/pricingDisplay";
 import { ProductImage, assetUrl } from "./ProductImage";
 import { ProductGalleryImage } from "./ProductGalleryImage";
-import { MOBILE_PILOT_QUERY } from "./mobile/mobilePilot";
+import { MOBILE_PILOT_QUERY, usePilotViewport } from "./mobile/mobilePilot";
+import { ProductLightbox, loadGalleryMotion, type ProductLightboxHandle } from "./mobile/ProductLightbox";
+import { beginPress, endPress, markMultiTouch, movePress, swipeOffset, type Press } from "./mobile/productGalleryGestures";
 import "./product-modal-mobile.css";
 export { assetUrl } from "./ProductImage";
 
@@ -89,6 +91,20 @@ export function ProductModal({ product, pageSrc, cartQty, onAdd, onClose }: Prod
   const viewRef = useRef<ImageView>(initialView);
   const [imageView, setImageView] = useState<ImageView>(initialView);
   const [isDragging, setIsDragging] = useState(false);
+  // Portrait phones: the photo opens a full-screen viewer that owns zoom (approved mobile gallery).
+  const isPhone = usePilotViewport();
+  const sheetRef = useRef<HTMLElement>(null);
+  const heroRef = useRef<HTMLButtonElement>(null);
+  const railRef = useRef<HTMLDivElement>(null);
+  const heroPressRef = useRef<Press | null>(null);
+  const heroSuppressRef = useRef(false);
+  const lightboxRef = useRef<ProductLightboxHandle>(null);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const lightboxOpenRef = useRef(lightboxOpen);
+  lightboxOpenRef.current = lightboxOpen;
+  const viewerOpen = isPhone && lightboxOpen;
+  const viewerOpenRef = useRef(viewerOpen);
+  viewerOpenRef.current = viewerOpen;
 
   const commitImageView = useCallback((zoom: number, x: number, y: number) => {
     const nextZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(zoom * 100) / 100));
@@ -179,8 +195,40 @@ export function ProductModal({ product, pageSrc, cartQty, onAdd, onClose }: Prod
     setSelected(0);
     setFailed(new Set());
     setQty(1);
+    setLightboxOpen(false);
     resetImageView();
   }, [product.id, resetImageView]);
+
+  useEffect(() => {
+    if (isPhone) {
+      void loadGalleryMotion();
+      return;
+    }
+    // Rotating out of the phone layout unmounts the viewer and returns the original sheet.
+    if (!lightboxOpenRef.current) return;
+    setLightboxOpen(false);
+    resetImageView();
+    closeRef.current?.focus({ preventScroll: true });
+  }, [isPhone, resetImageView]);
+
+  useEffect(() => {
+    const rail = railRef.current;
+    if (!isPhone || !rail) return;
+    const update = () => {
+      const overflowing = rail.scrollWidth > rail.clientWidth + 1;
+      rail.toggleAttribute("data-overflowing", overflowing);
+      rail.toggleAttribute("data-scrolled", overflowing && rail.scrollLeft > 2);
+      rail.toggleAttribute("data-end", overflowing && rail.scrollLeft + rail.clientWidth >= rail.scrollWidth - 2);
+    };
+    update();
+    rail.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    return () => {
+      rail.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+      for (const name of ["data-overflowing", "data-scrolled", "data-end"]) rail.removeAttribute(name);
+    };
+  }, [isPhone, visible.length]);
 
   useEffect(() => {
     const handleResize = () => {
@@ -201,6 +249,11 @@ export function ProductModal({ product, pageSrc, cartQty, onAdd, onClose }: Prod
     closeRef.current?.focus();
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        if (viewerOpenRef.current) {
+          event.preventDefault();
+          lightboxRef.current?.close();
+          return;
+        }
         onClose();
         return;
       }
@@ -217,7 +270,7 @@ export function ProductModal({ product, pageSrc, cartQty, onAdd, onClose }: Prod
         else selectNext();
         return;
       }
-      const interactiveTarget = target?.closest("button, a, [role='button']");
+      const interactiveTarget = viewerOpenRef.current ? null : target?.closest("button, a, [role='button']");
       if (interactiveTarget) return;
       if (event.key === "+" || event.key === "=") {
         event.preventDefault();
@@ -354,6 +407,77 @@ export function ProductModal({ product, pageSrc, cartQty, onAdd, onClose }: Prod
     setIsDragging(false);
   }, [startPinchGesture]);
 
+  const openViewer = useCallback(() => {
+    resetImageView();
+    setLightboxOpen(true);
+  }, [resetImageView]);
+
+  const handleViewerClosed = useCallback(() => {
+    setLightboxOpen(false);
+    resetImageView();
+  }, [resetImageView]);
+
+  const setHeroDrag = (offset: number | null) => {
+    const hero = heroRef.current;
+    if (!hero) return;
+    if (offset === null) {
+      hero.style.removeProperty("--product-hero-drag");
+      hero.removeAttribute("data-dragging");
+    } else {
+      hero.style.setProperty("--product-hero-drag", `${offset}px`);
+      hero.setAttribute("data-dragging", "");
+    }
+  };
+
+  // Sheet photo: tap opens the viewer; a horizontal swipe changes photo; vertical drags stay native scroll.
+  const handleHeroPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    const press = heroPressRef.current;
+    if (press) {
+      if (press.pointerId !== event.pointerId) {
+        markMultiTouch(press);
+        heroSuppressRef.current = true;
+        setHeroDrag(null);
+      }
+      return;
+    }
+    heroSuppressRef.current = false;
+    heroPressRef.current = beginPress(event.pointerId, event.clientX, event.clientY);
+  };
+
+  const handleHeroPointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const press = heroPressRef.current;
+    if (!press || press.multi || press.pointerId !== event.pointerId) return;
+    const wasPending = press.axis === "pending";
+    movePress(press, event.pointerId, event.clientX, event.clientY);
+    if (press.axis === "pending") return;
+    heroSuppressRef.current = true;
+    if (press.axis !== "x") return;
+    if (wasPending) event.currentTarget.setPointerCapture?.(event.pointerId);
+    setHeroDrag(swipeOffset(press.dx, selectedPosition, visible.length) * 0.35);
+  };
+
+  const finishHeroPress = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const press = heroPressRef.current;
+    if (!press || press.pointerId !== event.pointerId) return;
+    heroPressRef.current = null;
+    setHeroDrag(null);
+    const cancelled = event.type === "pointercancel";
+    if (cancelled) heroSuppressRef.current = true;
+    const outcome = endPress(press, { cancelled, canSwipe: true });
+    if (outcome === "next" && selectedPosition < visible.length - 1) selectNext();
+    else if (outcome === "previous" && selectedPosition > 0) selectPrevious();
+  };
+
+  const handleHeroClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    // A pointer click right after a swipe, pinch or cancelled press is not a tap (keyboard clicks have detail 0).
+    if (event.detail !== 0 && heroSuppressRef.current) {
+      heroSuppressRef.current = false;
+      return;
+    }
+    openViewer();
+  };
+
   const purchasable = isPurchasable(product);
   const safeQty = Math.max(1, qty);
 
@@ -425,9 +549,10 @@ export function ProductModal({ product, pageSrc, cartQty, onAdd, onClose }: Prod
     ["Referencia", product.sku],
   ].filter(([, value]) => value !== "") as Array<[string, string]>;
 
-  return createPortal(
+  return <>{createPortal(
     <div className="modal-backdrop" role="presentation" onMouseDown={onClose}>
       <section
+        ref={sheetRef}
         className="product-modal"
         role="dialog"
         aria-modal="true"
@@ -444,6 +569,43 @@ export function ProductModal({ product, pageSrc, cartQty, onAdd, onClose }: Prod
 
         <div className="product-visual">
           <div className="product-main-image">
+            {isPhone ? (
+              <button
+                ref={heroRef}
+                type="button"
+                className="product-image-viewport product-image-hero"
+                aria-haspopup="dialog"
+                aria-label={`Ampliar ${product.nombre}, imagen ${selectedPosition + 1} de ${Math.max(1, visible.length)}`}
+                onClick={handleHeroClick}
+                onPointerDown={handleHeroPointerDown}
+                onPointerMove={handleHeroPointerMove}
+                onPointerUp={finishHeroPress}
+                onPointerCancel={finishHeroPress}
+              >
+                <ProductGalleryImage
+                  key={product.id}
+                  source={current?.source ?? currentSrc}
+                  original={currentSrc}
+                  decoding="async"
+                  alt={`${product.nombre}, imagen ${selectedPosition + 1} de ${Math.max(1, visible.length)}`}
+                  draggable={false}
+                  onError={() => {
+                    if (current) setFailed((prev) => new Set(prev).add(current.index));
+                    else if (pageSrc && currentSrc === pageSrc) setFailed(new Set([0]));
+                  }}
+                />
+                <span className="product-hero-chip" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="18" height="18">
+                    <path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </span>
+                {visible.length > 1 ? (
+                  <span className="gallery-position" aria-hidden="true">
+                    {String(selectedPosition + 1).padStart(2, "0")} / {String(visible.length).padStart(2, "0")}
+                  </span>
+                ) : null}
+              </button>
+            ) : <>
             <div
               ref={imageViewportRef}
               className={`product-image-viewport${imageView.zoom > MIN_ZOOM ? " is-zoomed" : ""}${isDragging ? " is-dragging" : ""}`}
@@ -529,9 +691,10 @@ export function ProductModal({ product, pageSrc, cartQty, onAdd, onClose }: Prod
                 </span>
               </>
             ) : null}
+            </>}
           </div>
           {visible.length > 1 ? (
-            <div className="gallery-thumbs" role="group" aria-label="Imágenes del producto">
+            <div ref={railRef} className="gallery-thumbs" role="group" aria-label="Imágenes del producto">
               {visible.map(({ src, source }, position) => (
                 <button
                   key={src}
@@ -629,5 +792,36 @@ export function ProductModal({ product, pageSrc, cartQty, onAdd, onClose }: Prod
       </section>
     </div>,
     document.body,
-  );
+  )}
+    {viewerOpen ? (
+      <ProductLightbox
+        ref={lightboxRef}
+        title={product.nombre}
+        images={visible}
+        position={selectedPosition}
+        view={imageView}
+        zoomLabel={formatZoom(imageView.zoom)}
+        maxZoom={MAX_ZOOM}
+        doubleTapZoom={CLICK_ZOOM}
+        dragging={isDragging}
+        frameRef={imageViewportRef}
+        zoom={{
+          onPointerDown: handlePointerDown,
+          onPointerMove: handlePointerMove,
+          onPointerEnd: handlePointerEnd,
+          onWheel: handleImageWheel,
+          zoomIn,
+          zoomOut,
+          reset: resetImageView,
+          zoomAt: zoomAtPoint,
+        }}
+        onPrevious={selectPrevious}
+        onNext={selectNext}
+        onImageError={(index) => setFailed((prev) => new Set(prev).add(index))}
+        sourceRef={heroRef}
+        sheetRef={sheetRef}
+        onClosed={handleViewerClosed}
+      />
+    ) : null}
+  </>;
 }

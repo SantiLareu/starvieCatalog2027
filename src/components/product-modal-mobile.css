@@ -1,12 +1,13 @@
-/* Only the large-image area of the original modal, on portrait phones.
-   The original image transforms, gestures, gallery and commerce are unchanged. */
+/* Portrait phones only. Photo first (approved design/mobile-product-gallery):
+   the photo owns a square, thumbnails live in their own row below it, and
+   zoom lives in the full-screen viewer (ProductLightbox). Commerce is unchanged. */
 @media (max-width: 599px) and (orientation: portrait) {
   /* Una sola columna que cabe en el ancho de la pantalla. La causa real del
      desborde horizontal eran el ancho mínimo automático de la grilla y la
      fila de precios inflexible: aquí el contenido se reacomoda en columna y
      se permite scroll VERTICAL. No se oculta nada con overflow-x. */
   .product-modal { width: 100%; max-width: 100%; min-width: 0; max-height: calc(100dvh - 12px); border-radius: 14px; }
-  .product-modal .product-visual { height: min(38dvh, 300px); }
+  .product-modal .product-visual { display: block; height: auto; min-height: 0; overflow: visible; border-bottom: 0; background: transparent; }
   .product-modal .product-details { min-width: 0; padding: 18px 16px 20px; }
   .product-modal .product-details h2 { margin-bottom: 12px; font-size: clamp(1.5rem, 6.6vw, 2rem); overflow-wrap: anywhere; }
   .product-modal .product-details dl { grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); }
@@ -26,14 +27,45 @@
   .product-modal .product-details .stock-line { display: flex; align-items: baseline; gap: 8px; padding: 8px 0 0; border-top: 1px solid rgba(255,255,255,0.1); }
   .product-modal .purchase-row { grid-template-columns: auto minmax(0, 1fr); }
   .product-modal .order-button { min-width: 0; }
-  .product-modal .product-main-image {
-    padding: 6px 4px;
-    background: radial-gradient(ellipse at 50% 42%, #ffffff10, transparent 68%), linear-gradient(145deg, #17181b, #090a0c);
-  }
+  .product-modal .modal-close { z-index: 3; top: 12px; right: 12px; width: 44px; height: 44px; }
+  .product-modal .product-main-image { display: block; width: 100%; min-height: 0; aspect-ratio: 1 / 1; padding: 0; overflow: hidden; background: #fff; }
   .product-modal .product-image-viewport { background: transparent; border-radius: 0; box-shadow: none; }
-  .product-modal .zoom-controls { top: 12px; left: 12px; transform: none; }
-  .product-modal .gallery-arrow { width: 44px; height: 44px; }
-  .product-modal .gallery-arrow-previous { left: 8px; }
-  .product-modal .gallery-arrow-next { right: 8px; }
-  .product-modal .gallery-position { z-index: 2; pointer-events: none; right: 12px; bottom: 12px; padding: 3px 7px; font-size: .58rem; background: #0c0d0fbf; }
+  .product-modal .product-image-hero {
+    display: block; width: 100%; height: 100%; padding: 0; border: 0; color: inherit; background: #fff;
+    font: inherit; cursor: zoom-in; touch-action: pan-y; -webkit-tap-highlight-color: transparent;
+  }
+  .product-modal .product-image-hero:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+  .product-modal .product-image-hero > img { translate: var(--product-hero-drag, 0px) 0; transition: opacity 160ms ease-out, translate 160ms cubic-bezier(.2,.8,.2,1); }
+  .product-modal .product-image-hero[data-dragging] > img { transition: none; }
+  /* While the photo flies to the viewer its frame stays as an empty recess. */
+  .product-modal .product-image-hero[data-lifted] { background: #151619; box-shadow: inset 0 0 0 1px rgba(255,255,255,.16); }
+  .product-modal .product-image-hero[data-lifted] > * { opacity: 0; }
+  .product-modal .product-hero-chip {
+    position: absolute; z-index: 2; left: 12px; bottom: 12px; width: 36px; height: 36px; display: grid; place-items: center;
+    border: 1px solid rgba(255,255,255,.16); border-radius: 50%; color: #d4d5d8; background: rgba(20,21,24,.9); pointer-events: none;
+    transition: opacity 160ms ease-out;
+  }
+  .product-modal .gallery-position {
+    z-index: 2; pointer-events: none; right: 12px; bottom: 12px; padding: 4px 8px; border-color: rgba(255,255,255,.16);
+    color: #d4d5d8; background: rgba(20,21,24,.9); font-size: .62rem; transition: opacity 160ms ease-out; backdrop-filter: none;
+  }
+  /* Thumbnail rail: its own row under the photo, aligned to the text gutter;
+     equal 60 px cells with the whole photo (contain). Overflow scrolls sideways. */
+  .product-modal .gallery-thumbs {
+    justify-content: flex-start; gap: 8px; padding: 12px 16px 14px; background: transparent;
+    border-top: 0; border-bottom: 1px solid rgba(255,255,255,.16); scroll-padding-inline: 16px;
+  }
+  .product-modal .gallery-thumbs[data-overflowing] { -webkit-mask-image: linear-gradient(90deg, #fff calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #fff calc(100% - 28px), transparent); }
+  .product-modal .gallery-thumbs[data-overflowing][data-scrolled] { -webkit-mask-image: linear-gradient(90deg, transparent, #fff 28px, #fff calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, transparent, #fff 28px, #fff calc(100% - 28px), transparent); }
+  .product-modal .gallery-thumbs[data-overflowing][data-end] { -webkit-mask-image: linear-gradient(90deg, transparent, #fff 28px); mask-image: linear-gradient(90deg, transparent, #fff 28px); }
+  .product-modal .gallery-thumbs button {
+    flex: 0 0 60px; width: 60px; height: 60px; padding: 4px; border: 2px solid rgba(255,255,255,.16);
+    border-radius: 7px; background: #fff; box-shadow: none; scroll-snap-align: start;
+  }
+  .product-modal .gallery-thumbs button.is-active { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(230,70,55,.15); }
+  .product-modal .gallery-thumbs button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  .product-modal .gallery-thumbs img { display: block; }
+}
+@media (max-width: 599px) and (orientation: portrait) and (prefers-reduced-motion: reduce) {
+  .product-modal .product-image-hero > img, .product-modal .product-hero-chip, .product-modal .gallery-position { transition: none; }
 }

@@ -1,0 +1,166 @@
+/* Visor a pantalla completa de la ficha mobile (prototipo aprobado
+   design/mobile-product-gallery/01-photo-first-gallery.html): fondo oscuro,
+   sólo la foto y su posición; zoom y Cerrar al alcance del pulgar. */
+.product-lightbox {
+  --product-lightbox-hair: rgba(255, 255, 255, .16);
+  --product-lightbox-chip: rgba(20, 21, 24, .9);
+  --product-lightbox-chip-ink: #d4d5d8;
+  --product-lightbox-bar: rgba(43, 45, 49, .8);
+  --product-lightbox-ease: cubic-bezier(.2, .8, .2, 1);
+  --product-lightbox-top: calc(env(safe-area-inset-top, 0px) + 52px);
+  --product-lightbox-bottom: calc(env(safe-area-inset-bottom, 0px) + 76px);
+  position: fixed;
+  z-index: 105;
+  inset: 0;
+  overflow: hidden;
+  color: #f5f5f6;
+  overscroll-behavior: contain;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.product-lightbox__backdrop { position: absolute; inset: 0; background: #09090a; }
+.product-lightbox__stage {
+  position: absolute;
+  z-index: 1;
+  inset: var(--product-lightbox-top) 0 var(--product-lightbox-bottom);
+  overflow: hidden;
+  container-type: size;
+  touch-action: none;
+  user-select: none;
+}
+.product-lightbox__track {
+  display: flex;
+  height: 100%;
+  transform: translate3d(calc(var(--product-lightbox-position, 0) * -100% + var(--product-lightbox-drag, 0px)), 0, 0);
+  transition: transform 220ms var(--product-lightbox-ease);
+  will-change: transform;
+}
+.product-lightbox__stage[data-swiping] .product-lightbox__track { transition: none; }
+.product-lightbox__slide { flex: 0 0 100%; height: 100%; display: grid; place-items: center; overflow: hidden; }
+.product-lightbox__frame { position: relative; width: min(100cqw, 100cqh); aspect-ratio: 1 / 1; }
+.product-lightbox__frame > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #fff;
+  transform-origin: center;
+  transition: transform 160ms var(--product-lightbox-ease);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.product-lightbox__stage[data-gesturing] .product-lightbox__frame > img { transition: none; }
+.product-lightbox__fly {
+  position: absolute;
+  z-index: 2;
+  display: none;
+  margin: 0;
+  object-fit: contain;
+  background: #fff;
+  pointer-events: none;
+  will-change: transform;
+}
+.product-lightbox__fly[data-flying] { display: block; }
+.product-lightbox__count {
+  position: absolute;
+  z-index: 3;
+  top: calc(env(safe-area-inset-top, 0px) + 10px);
+  left: 0;
+  right: 0;
+  width: max-content;
+  margin: 0 auto;
+  padding: 5px 11px;
+  border: 1px solid var(--product-lightbox-hair);
+  border-radius: 999px;
+  color: var(--product-lightbox-chip-ink);
+  background: var(--product-lightbox-chip);
+  font-size: .72rem;
+  font-weight: 700;
+  letter-spacing: .12em;
+  font-variant-numeric: tabular-nums;
+}
+.product-lightbox__nav { position: absolute; z-index: 3; inset: var(--product-lightbox-top) 0 var(--product-lightbox-bottom); pointer-events: none; }
+.product-lightbox__arrow {
+  position: absolute;
+  top: 50%;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--product-lightbox-hair);
+  border-radius: 50%;
+  color: #fff;
+  background: var(--product-lightbox-chip);
+  transform: translateY(-50%);
+  pointer-events: auto;
+  cursor: pointer;
+}
+.product-lightbox__arrow--previous { left: 8px; }
+.product-lightbox__arrow--next { right: 8px; }
+.product-lightbox__arrow:disabled { opacity: .24; cursor: not-allowed; }
+.product-lightbox__bar {
+  position: absolute;
+  z-index: 3;
+  left: 12px;
+  right: 12px;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.product-lightbox__zoom {
+  display: flex;
+  align-items: stretch;
+  overflow: hidden;
+  border: 1px solid var(--product-lightbox-hair);
+  border-radius: 24px;
+  background: var(--product-lightbox-bar);
+  box-shadow: 0 13px 30px rgba(0, 0, 0, .25);
+}
+.product-lightbox__zoom button {
+  min-width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  padding: 0 10px;
+  border: 0;
+  color: #fff;
+  background: transparent;
+  font-size: 1.2rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.product-lightbox__zoom button + button { border-left: 1px solid rgba(255, 255, 255, .08); }
+.product-lightbox__zoom .product-lightbox__level { min-width: 56px; color: var(--product-lightbox-chip-ink); font-size: .76rem; letter-spacing: .06em; font-variant-numeric: tabular-nums; }
+.product-lightbox__zoom button:disabled { opacity: .24; cursor: not-allowed; }
+.product-lightbox__close {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 18px 0 14px;
+  border: 1px solid var(--product-lightbox-hair);
+  border-radius: 24px;
+  color: #fff;
+  background: var(--product-lightbox-bar);
+  box-shadow: 0 13px 30px rgba(0, 0, 0, .25);
+  font-size: .86rem;
+  font-weight: 700;
+  letter-spacing: .02em;
+  cursor: pointer;
+}
+.product-lightbox__close svg { display: block; }
+.product-lightbox button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.product-lightbox__zoom button:focus-visible { outline-offset: -3px; }
+/* Apertura: la foto viaja sola; el visor y sus controles aparecen al aterrizar. */
+.product-lightbox[data-phase="opening"] .product-lightbox__backdrop,
+.product-lightbox[data-phase="opening"] [data-lightbox-control] { opacity: 0; }
+.product-lightbox[data-phase="opening"] .product-lightbox__stage,
+.product-lightbox[data-phase="closing"] .product-lightbox__stage { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) {
+  .product-lightbox__track,
+  .product-lightbox__frame > img { transition: none; }
+}

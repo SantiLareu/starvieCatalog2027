@@ -61,7 +61,7 @@ for (const product of newProducts) {
   });
 }
 
-test("ficha en frío usa derivados; originales solo para zoom y fallback", async ({ page, context }, testInfo) => {
+test("ficha en frío usa derivados; originales solo para zoom y fallback", async ({ page, context, isMobile }, testInfo) => {
   const originalRequests: string[] = [];
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -103,13 +103,28 @@ test("ficha en frío usa derivados; originales solo para zoom y fallback", async
   await expect(main).toHaveAttribute("alt", /imagen 2 de 5/);
   await expect.poll(() => main.evaluate(img => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0)).toBe(true);
   expect(originalRequests).toEqual([]);
-  await page.getByRole("button", { name: "Acercar imagen", exact: true }).click();
-  await expect.poll(() => main.evaluate(img => (img as HTMLImageElement).currentSrc)).toContain("/products/palas/ETERNAL/ETERNAL1.3.webp");
+  // Portrait phones (approved mobile gallery): zoom lives in the full-screen viewer opened from the photo.
+  // Opening it is the expansion, so only the selected photo's original loads on demand.
+  const viewer = page.getByRole("dialog", { name: "Visor de imágenes: Eternal", exact: true });
+  const zoomed = isMobile ? viewer.locator(".product-lightbox__slide.is-current img") : main;
+  if (isMobile) {
+    await page.getByRole("button", { name: "Ampliar Eternal, imagen 2 de 5", exact: true }).click();
+    await expect(viewer).toHaveAttribute("data-phase", "open");
+    await expect.poll(() => zoomed.evaluate(img => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0)).toBe(true);
+    await expect.poll(() => zoomed.evaluate(img => (img as HTMLImageElement).currentSrc), { timeout: 20000 }).toContain("/products/palas/ETERNAL/ETERNAL1.3.webp");
+    expect(originalRequests).toHaveLength(1);
+  }
+  await (isMobile ? viewer : page).getByRole("button", { name: "Acercar imagen", exact: true }).click();
+  await expect.poll(() => zoomed.evaluate(img => (img as HTMLImageElement).currentSrc)).toContain("/products/palas/ETERNAL/ETERNAL1.3.webp");
   // naturalWidth is density-corrected for responsive sources on mobile.
   // Validate the loaded original URL and decode, rather than CSS-pixel size.
-  await expect.poll(() => main.evaluate(img => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0), { timeout: 20000 }).toBe(true);
-  await main.evaluate(img => (img as HTMLImageElement).decode());
+  await expect.poll(() => zoomed.evaluate(img => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0), { timeout: 20000 }).toBe(true);
+  await zoomed.evaluate(img => (img as HTMLImageElement).decode());
   expect(originalRequests).toHaveLength(1);
+  if (isMobile) {
+    await viewer.getByRole("button", { name: "Cerrar visor", exact: true }).click();
+    await expect(viewer).toHaveCount(0);
+  }
   await page.getByRole("button", { name: "Cerrar ficha", exact: true }).click();
 
   // Missing assets: main and thumbnail must still recover independently.

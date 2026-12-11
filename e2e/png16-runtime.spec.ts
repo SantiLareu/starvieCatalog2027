@@ -34,31 +34,45 @@ for(const product of products) {
     await hotspot.click();const dialog=page.getByRole('dialog',{name:product.nombre,exact:true});await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('button',{name:/Ver imagen/})).toHaveCount(product.imagenes.length);
     const main=dialog.locator('.product-image-viewport img:not([aria-hidden="true"])');
+    // Portrait phones (approved mobile gallery): zoom lives in the full-screen viewer opened from the photo.
+    const viewer=page.getByRole('dialog',{name:`Visor de imágenes: ${product.nombre}`,exact:true});
+    const zoomed=isMobile?viewer.locator('.product-lightbox__slide.is-current img'):main;
     await expect.poll(()=>main.evaluate(node=>(node as HTMLImageElement).complete&&(node as HTMLImageElement).naturalWidth>0)).toBe(true);
     expect(paths.filter(path=>byRuntime.has(path.slice(1)))).toEqual([]); // Original web is still deferred.
     const observed=[];
     for(let index=0;index<product.imagenes.length;index++) {
       const source=product.imagenes[index],record=byRuntime.get(source);if(!record)continue;
       await dialog.getByRole('button',{name:`Ver imagen ${index+1}`,exact:true}).click();
-      const reset=dialog.getByRole('button',{name:'Restablecer zoom',exact:true});
-      if(await reset.isEnabled())await reset.click();
-      await dialog.getByRole('button',{name:'Acercar imagen',exact:true}).click();
-      await expect.poll(()=>main.evaluate(node=>decodeURIComponent(new URL((node as HTMLImageElement).currentSrc||window.location.href).pathname))).toBe('/'+source);
+      if(isMobile) {
+        await dialog.getByRole('button',{name:`Ampliar ${product.nombre}, imagen ${index+1} de ${product.imagenes.length}`,exact:true}).click();
+        await expect(viewer).toHaveAttribute('data-phase','open');
+        await expect(viewer.locator('.product-lightbox__stage')).toHaveAttribute('data-zoom','1.00');
+        await viewer.getByRole('button',{name:'Acercar imagen',exact:true}).click();
+      } else {
+        const reset=dialog.getByRole('button',{name:'Restablecer zoom',exact:true});
+        if(await reset.isEnabled())await reset.click();
+        await dialog.getByRole('button',{name:'Acercar imagen',exact:true}).click();
+      }
+      await expect.poll(()=>zoomed.evaluate(node=>decodeURIComponent(new URL((node as HTMLImageElement).currentSrc||window.location.href).pathname))).toBe('/'+source);
       await expect(async()=>{
-        await main.evaluate(node=>(node as HTMLImageElement).decode());
+        await zoomed.evaluate(node=>(node as HTMLImageElement).decode());
       }).toPass({timeout:15000});
       // Chromium may retain the former srcset candidate's density correction
       // on the gallery element. Decode the same requested URL without srcset
       // to verify the actual original dimensions, rather than CSS pixels.
-      expect(await main.evaluate(async node=>{
+      expect(await zoomed.evaluate(async node=>{
         const image=new Image();image.src=(node as HTMLImageElement).currentSrc;
         await image.decode();return[image.naturalWidth,image.naturalHeight];
       })).toEqual([record.width,record.height]);
       expect(paths).toContain('/'+source);
       expect(paths).not.toContain('/'+record.canonicalSource);
       observed.push({source,legacy:record.canonicalSource,width:record.width,height:record.height,zoom:true});
+      if(isMobile) {
+        await viewer.getByRole('button',{name:'Cerrar visor',exact:true}).click();
+        await expect(viewer).toHaveCount(0);
+      }
     }
-    await dialog.getByRole('button',{name:'Restablecer zoom',exact:true}).click();
+    if(!isMobile)await dialog.getByRole('button',{name:'Restablecer zoom',exact:true}).click();
     if(['hard eva eternal','m hard eva black','black cap','neceser moss'].includes(product.id))await dialog.screenshot({path:info.outputPath('gallery-web-original.png')});
     await dialog.getByRole('button',{name:'Cerrar ficha',exact:true}).click();await page.mouse.move(0,0);
     // Force the normal/thumbnail fallback after the master PNGs have been archived.

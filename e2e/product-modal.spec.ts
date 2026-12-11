@@ -18,7 +18,7 @@ async function openRaptor(page: import("@playwright/test").Page) {
   return dialog;
 }
 
-test("la ficha usa paleta StarVie oscura, pesos y miniaturas sin superposición", async ({ page }, testInfo) => {
+test("la ficha usa paleta StarVie oscura, pesos y miniaturas sin superposición", async ({ page, isMobile }, testInfo) => {
   const dialog = await openRaptor(page);
   await expect(dialog).toBeVisible();
   const catalog = await (await page.request.get("/products.json")).json();
@@ -35,7 +35,8 @@ test("la ficha usa paleta StarVie oscura, pesos y miniaturas sin superposición"
   const main = dialog.locator(".product-main-image");
   const thumbs = dialog.getByRole("group", { name: "Imágenes del producto" });
   await expect(thumbs).toBeVisible();
-  const mainImage = main.getByRole("img");
+  // En el teléfono la foto es el botón que abre el visor (su imagen es presentacional).
+  const mainImage = isMobile ? main.locator("img.product-gallery-image:not(.is-retained)") : main.getByRole("img");
   await expect.poll(() => mainImage.evaluate((image) => {
     const element = image as HTMLImageElement;
     return element.complete && element.naturalWidth > 0;
@@ -58,15 +59,21 @@ test("la ficha usa paleta StarVie oscura, pesos y miniaturas sin superposición"
   expect(thumbsBox).not.toBeNull();
   expect(thumbsBox!.y).toBeGreaterThanOrEqual(mainBox!.y + mainBox!.height - 1);
 
-  const previous = dialog.getByRole("button", { name: "Imagen anterior" });
-  const next = dialog.getByRole("button", { name: "Imagen siguiente" });
-  await expect(previous).toBeDisabled();
-  await expect(next).toBeEnabled();
   await expect(mainImage).toHaveAttribute("alt", /imagen 1 de 4/);
-
-  await next.click();
+  if (isMobile) {
+    // Teléfono: sin flechas ni zoom en la ficha; se elige por miniatura o en el visor.
+    await expect(dialog.getByRole("button", { name: "Imagen siguiente" })).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Ver imagen 2" }).click();
+  } else {
+    const previous = dialog.getByRole("button", { name: "Imagen anterior" });
+    const next = dialog.getByRole("button", { name: "Imagen siguiente" });
+    await expect(previous).toBeDisabled();
+    await expect(next).toBeEnabled();
+    await next.click();
+    await expect(mainImage).toHaveAttribute("alt", /imagen 2 de 4/);
+    await expect(previous).toBeEnabled();
+  }
   await expect(mainImage).toHaveAttribute("alt", /imagen 2 de 4/);
-  await expect(previous).toBeEnabled();
   await page.keyboard.press("ArrowRight");
   await expect(mainImage).toHaveAttribute("alt", /imagen 3 de 4/);
   await page.keyboard.press("ArrowLeft");
@@ -138,8 +145,12 @@ test("zoom desktop permite rueda, pan limitado, reset y reinicio al cambiar imag
 test("zoom touch admite pinch y pan sin overflow horizontal", async ({ page, context }, testInfo) => {
   test.skip(!testInfo.project.name.includes("mobile"), "La interacción táctil corresponde a mobile");
   const dialog = await openRaptor(page);
-  const viewport = dialog.locator(".product-image-viewport");
-  const image = viewport.getByRole("img");
+  // En el teléfono el zoom vive en el visor a pantalla completa que abre la foto.
+  await dialog.getByRole("button", { name: /^Ampliar Raptor\+/ }).tap();
+  const viewer = page.getByRole("dialog", { name: "Visor de imágenes: Raptor+" });
+  await expect(viewer).toHaveAttribute("data-phase", "open");
+  const viewport = viewer.locator(".product-lightbox__stage");
+  const image = viewport.locator(".product-lightbox__slide.is-current img");
   const box = await viewport.boundingBox();
   expect(box).not.toBeNull();
   const centerX = box!.x + box!.width / 2;
@@ -174,11 +185,14 @@ test("zoom touch admite pinch y pan sin overflow horizontal", async ({ page, con
   });
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await expect.poll(() => image.evaluate((element) => getComputedStyle(element).transform)).not.toBe(transformBefore);
+  await expect(viewer).toHaveText(/01 \/ 04/);
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
   await expect(dialog.getByRole("group", { name: "Imágenes del producto" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
 });
 
-test("una galería de diez imágenes usa tira desplazable sin límites implícitos", async ({ page }) => {
+test("una galería de diez imágenes usa tira desplazable sin límites implícitos", async ({ page, isMobile }) => {
   const tenImages = [
     "products/palas/RAPTOR/RAPTOR1.1.webp",
     "products/palas/RAPTOR/RAPTOR1.2.webp",
@@ -207,15 +221,32 @@ test("una galería de diez imágenes usa tira desplazable sin límites implícit
   expect(await thumbs.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
 
   await dialog.getByRole("button", { name: "Ver imagen 10" }).click();
-  await expect(viewport.getByRole("img")).toHaveAttribute("alt", /imagen 10 de 10/);
   await expect.poll(() => thumbs.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
-  await expect(dialog.getByRole("button", { name: "Imagen siguiente" })).toBeDisabled();
+  if (isMobile) {
+    // Teléfono: flechas y zoom viven en el visor que abre la foto, con la misma foto elegida.
+    await dialog.getByRole("button", { name: "Ampliar Raptor+, imagen 10 de 10" }).click();
+    const viewer = page.getByRole("dialog", { name: "Visor de imágenes: Raptor+" });
+    const stage = viewer.locator(".product-lightbox__stage");
+    await expect(viewer).toHaveText(/10 \/ 10/);
+    await expect(viewer.getByRole("button", { name: "Imagen siguiente" })).toBeDisabled();
+    await viewer.getByRole("button", { name: "Acercar imagen" }).click();
+    await expect(stage).toHaveAttribute("data-zoom", "1.50");
+    await page.keyboard.press("ArrowLeft");
+    await expect(viewer).toHaveText(/09 \/ 10/);
+    await expect(stage).toHaveAttribute("data-zoom", "1.00");
+    await page.keyboard.press("Escape");
+    await expect(viewer).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "Ver imagen 9" })).toHaveAttribute("aria-pressed", "true");
+  } else {
+    await expect(viewport.getByRole("img")).toHaveAttribute("alt", /imagen 10 de 10/);
+    await expect(dialog.getByRole("button", { name: "Imagen siguiente" })).toBeDisabled();
 
-  await dialog.getByRole("button", { name: "Acercar imagen" }).click();
-  await expect(viewport).toHaveAttribute("data-zoom", "1.50");
-  await page.keyboard.press("ArrowLeft");
-  await expect(viewport.getByRole("img")).toHaveAttribute("alt", /imagen 9 de 10/);
-  await expect(viewport).toHaveAttribute("data-zoom", "1.00");
+    await dialog.getByRole("button", { name: "Acercar imagen" }).click();
+    await expect(viewport).toHaveAttribute("data-zoom", "1.50");
+    await page.keyboard.press("ArrowLeft");
+    await expect(viewport.getByRole("img")).toHaveAttribute("alt", /imagen 9 de 10/);
+    await expect(viewport).toHaveAttribute("data-zoom", "1.00");
+  }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
 });
 
@@ -342,10 +373,18 @@ async function expectModalFitsInWidth(dialog: import("@playwright/test").Locator
 
   const outside = await dialog.evaluate(node => {
     const modal = node.getBoundingClientRect();
+    // Lo que una tira con scroll propio (miniaturas) desplaza no está fuera del modal: se alcanza deslizando la tira.
+    const insideScrollStrip = (child: Element) => {
+      for (let parent = child.parentElement; parent && parent !== node; parent = parent.parentElement) {
+        const overflowX = getComputedStyle(parent).overflowX;
+        if (overflowX === "auto" || overflowX === "scroll") return true;
+      }
+      return false;
+    };
     return [...node.querySelectorAll("*")]
       .filter(child => {
         const rect = child.getBoundingClientRect();
-        return rect.width > 0 && rect.height > 0 && (rect.right > modal.right + 1 || rect.left < modal.left - 1);
+        return rect.width > 0 && rect.height > 0 && (rect.right > modal.right + 1 || rect.left < modal.left - 1) && !insideScrollStrip(child);
       })
       .map(child => `${child.tagName}.${child.className}`);
   });

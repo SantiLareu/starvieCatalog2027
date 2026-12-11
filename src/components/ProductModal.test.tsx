@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProductModal, assetUrl } from "./ProductModal";
+import { MOBILE_PILOT_QUERY } from "./mobile/mobilePilot";
 import { DistributorProvider } from "../commerce/distributor/DistributorContext";
 import type { CommerceProduct } from "../commerce/types";
 
@@ -485,6 +486,239 @@ describe("bloque de precio del modal", () => {
     // Sin etiqueta de descuento: una cotización pendiente no anuncia nada.
     expect(document.querySelectorAll(".product-price__discount")).toHaveLength(0);
     expect(document.querySelectorAll(".product-price__amount")).toHaveLength(1);
+  });
+});
+
+/** Teléfono vertical simulado (consulta real del breakpoint) y movimiento reducido configurable. */
+function mockPhone({ mobile = true, reduced = true } = {}) {
+  const state = { mobile, reduced };
+  const listeners = new Set<() => void>();
+  const spy = vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+    get matches() {
+      if (query === MOBILE_PILOT_QUERY) return state.mobile;
+      if (query.includes("prefers-reduced-motion")) return state.reduced;
+      return false;
+    },
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: (_type: string, listener: () => void) => listeners.add(listener),
+    removeEventListener: (_type: string, listener: () => void) => listeners.delete(listener),
+    dispatchEvent: () => true,
+  }) as unknown as MediaQueryList);
+  return {
+    restore: () => spy.mockRestore(),
+    rotate(nextMobile: boolean) {
+      state.mobile = nextMobile;
+      act(() => listeners.forEach(listener => listener()));
+    },
+  };
+}
+
+function touch(target: Element, type: "pointerDown" | "pointerMove" | "pointerUp" | "pointerCancel", pointerId: number, x: number, y: number) {
+  fireEvent[type](target, { pointerId, pointerType: "touch", isPrimary: pointerId === 1, clientX: x, clientY: y, button: 0 });
+}
+
+function drag(target: Element, pointerId: number, from: [number, number], to: [number, number]) {
+  touch(target, "pointerDown", pointerId, ...from);
+  for (let step = 1; step <= 4; step += 1) {
+    touch(target, "pointerMove", pointerId, from[0] + (to[0] - from[0]) * step / 4, from[1] + (to[1] - from[1]) * step / 4);
+  }
+  touch(target, "pointerUp", pointerId, ...to);
+}
+
+describe("ProductModal mobile: miniaturas y visor a pantalla completa", () => {
+  const threeImages = {
+    ...raptor,
+    imagenes: [
+      "products/palas/RAPTOR+/front.webp",
+      "products/palas/RAPTOR+/side.webp",
+      "products/palas/RAPTOR+/back.webp",
+    ],
+  };
+  let phone: ReturnType<typeof mockPhone> | null = null;
+  afterEach(() => {
+    phone?.restore();
+    phone = null;
+  });
+
+  const hero = (position: number, total = 3) =>
+    screen.getByRole("button", { name: `Ampliar Raptor+, imagen ${position} de ${total}` });
+  const viewer = () => screen.getByRole("dialog", { name: "Visor de imágenes: Raptor+" });
+  const stage = () => viewer().querySelector(".product-lightbox__stage")!;
+
+  it("la ficha muestra la foto como botón que abre el visor y una fila propia de miniaturas, sin zoom ni flechas en la ficha", () => {
+    phone = mockPhone();
+    render(<ProductModal {...props} product={threeImages} />);
+    const sheet = screen.getByRole("dialog", { name: "Raptor+" });
+    expect(hero(1)).toHaveAttribute("aria-haspopup", "dialog");
+    expect(sheet.querySelector(".product-main-image")).toContainElement(hero(1));
+    expect(screen.queryByRole("button", { name: "Acercar imagen" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Imagen siguiente" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Visor ampliable de la imagen del producto" })).toBeNull();
+    const rail = screen.getByRole("group", { name: "Imágenes del producto" });
+    expect(rail.parentElement).toBe(sheet.querySelector(".product-visual"));
+    expect(sheet.querySelector(".product-main-image")!.contains(rail)).toBe(false);
+    expect(screen.getAllByRole("button", { name: /Ver imagen \d/ })).toHaveLength(3);
+    expect(screen.queryByRole("dialog", { name: /Visor de imágenes/ })).toBeNull();
+  });
+
+  it("tocar la foto abre un visor oscuro sin información comercial, con contador, flechas, zoom y Cerrar enfocado", () => {
+    phone = mockPhone();
+    render(<ProductModal {...props} product={threeImages} />);
+    fireEvent.click(hero(1));
+    const lightbox = viewer();
+    expect(lightbox).toHaveAttribute("aria-modal", "true");
+    expect(lightbox).toHaveTextContent("01 / 03");
+    expect(lightbox).not.toHaveTextContent(/\$|Precio|Agregar al pedido|Con stock|SKU|EAN|Cantidad/);
+    expect(screen.getByRole("button", { name: "Imagen anterior" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Imagen siguiente" })).toBeEnabled();
+    expect(screen.getByRole("group", { name: "Controles de zoom" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Cerrar visor" })).toHaveFocus();
+    expect(screen.getByRole("dialog", { name: "Raptor+", hidden: true })).toHaveAttribute("inert");
+    expect(lightbox.closest(".modal-backdrop")).toBeNull();
+    expect(lightbox.querySelector('img[alt="Raptor+, imagen 1 de 3"]')).not.toBeNull();
+  });
+
+  it("al cerrar conserva la foto elegida y la cantidad; Escape cierra sólo el visor y el foco vuelve a la foto", () => {
+    phone = mockPhone();
+    const onAdd = vi.fn();
+    const onClose = vi.fn();
+    render(<ProductModal {...props} product={threeImages} onAdd={onAdd} onClose={onClose} />);
+    fireEvent.click(screen.getByRole("button", { name: "Agregar una unidad" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ver imagen 2" }));
+    fireEvent.click(hero(2));
+    expect(viewer()).toHaveTextContent("02 / 03");
+    fireEvent.click(screen.getByRole("button", { name: "Imagen siguiente" }));
+    expect(viewer()).toHaveTextContent("03 / 03");
+    fireEvent.keyDown(screen.getByRole("button", { name: "Cerrar visor" }), { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: /Visor de imágenes/ })).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(hero(3)).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Ver imagen 3" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("dialog", { name: "Raptor+" })).not.toHaveAttribute("inert");
+    expect(screen.getByRole("group", { name: "Cantidad" })).toHaveTextContent("2");
+    fireEvent.click(screen.getByRole("button", { name: "Agregar al pedido" }));
+    expect(onAdd).toHaveBeenCalledExactlyOnceWith(2);
+  });
+
+  it("Cerrar vuelve a la ficha y el foco queda atrapado dentro del visor mientras está abierto", () => {
+    phone = mockPhone();
+    render(<ProductModal {...props} product={threeImages} />);
+    fireEvent.click(hero(1));
+    const close = screen.getByRole("button", { name: "Cerrar visor" });
+    const focusables = [...viewer().querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+    expect(focusables.at(-1)).toBe(close);
+    fireEvent.keyDown(close, { key: "Tab" });
+    expect(focusables[0]).toHaveFocus();
+    fireEvent.keyDown(focusables[0], { key: "Tab", shiftKey: true });
+    expect(close).toHaveFocus();
+    fireEvent.click(close);
+    expect(screen.queryByRole("dialog", { name: /Visor de imágenes/ })).toBeNull();
+    expect(hero(1)).toHaveFocus();
+  });
+
+  it("el zoom del visor reutiliza los pasos 1×–4× de la ficha y se reinicia al cambiar de foto", () => {
+    phone = mockPhone();
+    render(<ProductModal {...props} product={threeImages} />);
+    fireEvent.click(hero(1));
+    expect(stage()).toHaveAttribute("data-zoom", "1.00");
+    expect(screen.getByRole("button", { name: "Alejar imagen" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Acercar imagen" }));
+    expect(stage()).toHaveAttribute("data-zoom", "1.50");
+    expect(screen.getByRole("button", { name: "Restablecer zoom" })).toHaveTextContent("1.5×");
+    fireEvent.keyDown(screen.getByRole("button", { name: "Cerrar visor" }), { key: "+" });
+    expect(stage()).toHaveAttribute("data-zoom", "2.00");
+    for (let step = 0; step < 6; step += 1) fireEvent.click(screen.getByRole("button", { name: "Acercar imagen" }));
+    expect(stage()).toHaveAttribute("data-zoom", "4.00");
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(viewer()).toHaveTextContent("02 / 03");
+    expect(stage()).toHaveAttribute("data-zoom", "1.00");
+  });
+
+  it("gestos del visor: swipe a 1× cambia la foto; con zoom arrastra; el pellizco no cambia de foto; doble toque alterna 2×/1×", () => {
+    phone = mockPhone();
+    render(<ProductModal {...props} product={threeImages} />);
+    fireEvent.click(hero(1));
+    drag(stage(), 1, [220, 300], [150, 306]);
+    expect(viewer()).toHaveTextContent("02 / 03");
+    drag(stage(), 1, [150, 300], [220, 296]);
+    expect(viewer()).toHaveTextContent("01 / 03");
+    drag(stage(), 1, [200, 300], [170, 300]);
+    expect(viewer()).toHaveTextContent("01 / 03");
+
+    touch(stage(), "pointerDown", 1, 160, 300);
+    touch(stage(), "pointerDown", 2, 200, 300);
+    touch(stage(), "pointerMove", 1, 100, 300);
+    touch(stage(), "pointerMove", 2, 260, 300);
+    touch(stage(), "pointerUp", 1, 100, 300);
+    touch(stage(), "pointerUp", 2, 260, 300);
+    expect(Number(stage().getAttribute("data-zoom"))).toBeGreaterThan(1);
+    expect(viewer()).toHaveTextContent("01 / 03");
+    drag(stage(), 1, [260, 300], [120, 300]);
+    expect(viewer()).toHaveTextContent("01 / 03");
+
+    fireEvent.click(screen.getByRole("button", { name: "Restablecer zoom" }));
+    expect(stage()).toHaveAttribute("data-zoom", "1.00");
+    drag(stage(), 1, [200, 300], [200, 300]);
+    drag(stage(), 1, [202, 302], [202, 302]);
+    expect(stage()).toHaveAttribute("data-zoom", "2.00");
+    expect(viewer()).toHaveTextContent("01 / 03");
+    drag(stage(), 1, [200, 300], [200, 300]);
+    drag(stage(), 1, [200, 300], [200, 300]);
+    expect(stage()).toHaveAttribute("data-zoom", "1.00");
+    expect(screen.getByRole("dialog", { name: /Visor de imágenes/ })).toBeVisible();
+  });
+
+  it("en la ficha: deslizar la foto cambia de imagen sin abrir el visor; un pellizco no abre; un toque sí", () => {
+    phone = mockPhone();
+    render(<ProductModal {...props} product={threeImages} />);
+    drag(hero(1), 1, [240, 200], [170, 204]);
+    fireEvent.click(hero(2), { detail: 1 });
+    expect(screen.queryByRole("dialog", { name: /Visor de imágenes/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Ver imagen 2" })).toHaveAttribute("aria-pressed", "true");
+
+    touch(hero(2), "pointerDown", 1, 150, 200);
+    touch(hero(2), "pointerDown", 2, 210, 200);
+    touch(hero(2), "pointerMove", 1, 120, 200);
+    touch(hero(2), "pointerUp", 1, 120, 200);
+    touch(hero(2), "pointerUp", 2, 230, 200);
+    fireEvent.click(hero(2), { detail: 1 });
+    expect(screen.queryByRole("dialog", { name: /Visor de imágenes/ })).toBeNull();
+
+    touch(hero(2), "pointerDown", 1, 150, 200);
+    touch(hero(2), "pointerCancel", 1, 150, 260);
+    fireEvent.click(hero(2), { detail: 1 });
+    expect(screen.queryByRole("dialog", { name: /Visor de imágenes/ })).toBeNull();
+
+    drag(hero(2), 1, [150, 200], [153, 204]);
+    fireEvent.click(hero(2), { detail: 1 });
+    expect(viewer()).toHaveTextContent("02 / 03");
+  });
+
+  it("girar a horizontal con el visor abierto lo desmonta y devuelve la ficha original intacta", () => {
+    phone = mockPhone();
+    render(<ProductModal {...props} product={threeImages} />);
+    fireEvent.click(hero(1));
+    expect(viewer()).toBeVisible();
+    phone.rotate(false);
+    expect(screen.queryByRole("dialog", { name: /Visor de imágenes/ })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Raptor+" })).not.toHaveAttribute("inert");
+    expect(screen.getByRole("group", { name: "Visor ampliable de la imagen del producto" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Acercar imagen" })).toBeVisible();
+  });
+
+  it("desktop conserva el visor ampliable original: sin botón Ampliar y el clic hace zoom, no abre el visor", () => {
+    phone = mockPhone({ mobile: false });
+    render(<ProductModal {...props} product={threeImages} />);
+    expect(screen.queryByRole("button", { name: /Ampliar/ })).toBeNull();
+    const viewport = screen.getByRole("group", { name: "Visor ampliable de la imagen del producto" });
+    fireEvent.click(viewport);
+    expect(viewport).toHaveAttribute("data-zoom", "2.00");
+    expect(screen.queryByRole("dialog", { name: /Visor de imágenes/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Imagen siguiente" })).toBeEnabled();
+    expect(document.querySelector(".product-hero-chip, .product-lightbox")).toBeNull();
   });
 });
 

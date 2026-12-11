@@ -39,6 +39,20 @@ async function openProduct(page: Page, explore = false) {
   return dialog;
 }
 
+/** Approved mobile gallery: the sheet photo opens the full-screen viewer, where zoom lives. */
+async function openViewer(page: Page, dialog: Locator, position = 1) {
+  await dialog.getByRole("button", { name: `Ampliar Raptor+, imagen ${position} de 4`, exact: true }).tap();
+  const viewer = page.getByRole("dialog", { name: "Visor de imágenes: Raptor+", exact: true });
+  await expect(viewer).toHaveAttribute("data-phase", "open");
+  await expect(viewer).toHaveText(new RegExp(`0${position} / 04`));
+  return viewer;
+}
+async function doubleTap(page: Page, target: Locator) {
+  const box = (await target.boundingBox())!;
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+}
+
 async function verticalTouchSwipe(page: Page, context: BrowserContext, dialog: Locator, upward: boolean) {
   // Start on a visible specification, never on an offscreen element's centre
   // or the image stage. Native touch scrolling is the behaviour under test.
@@ -524,19 +538,24 @@ test.describe("P17 leaf in the approved portrait viewer", () => {
     await expect(dialog.locator('img[src*="/hero/"]')).toHaveCount(0);
     await expect(dialog.getByRole("button", { name: /Ver imagen/ })).toHaveCount(4);
     await expect(dialog).not.toContainText(/NaN|\$0|Consultar precio/);
-    const gallery = dialog.locator(".product-image-viewport");
-    await gallery.tap(); await expect(gallery).toHaveAttribute("data-zoom", "2.00");
-    for (let step = 0; step < 4; step++) await dialog.getByRole("button", { name: "Acercar imagen" }).click();
+    // Approved mobile gallery: tapping the photo opens the viewer; zoom, pan and reset live there.
+    let viewer = await openViewer(page, dialog);
+    const gallery = viewer.locator(".product-lightbox__stage");
+    await doubleTap(page, gallery); await expect(gallery).toHaveAttribute("data-zoom", "2.00");
+    for (let step = 0; step < 4; step++) await viewer.getByRole("button", { name: "Acercar imagen" }).click();
     await expect(gallery).toHaveAttribute("data-zoom", "4.00");
-    const image = gallery.getByRole("img"), beforePan = await image.evaluate(el => getComputedStyle(el).transform);
+    const image = gallery.locator(".product-lightbox__slide.is-current img"), beforePan = await image.evaluate(el => getComputedStyle(el).transform);
     await swipe(page, context, gallery, -60);
     await expect.poll(() => image.evaluate(el => getComputedStyle(el).transform)).not.toBe(beforePan);
     await settled(page);
-    await dialog.getByRole("button", { name: "Restablecer zoom" }).click();
+    await viewer.getByRole("button", { name: "Restablecer zoom" }).click();
     await expect(gallery).toHaveAttribute("data-zoom", "1.00");
+    await viewer.getByRole("button", { name: "Cerrar visor" }).click(); await expect(viewer).toHaveCount(0);
     await dialog.getByRole("button", { name: "Ver imagen 2" }).click();
     await expect(dialog.getByRole("button", { name: "Ver imagen 2" })).toHaveAttribute("aria-pressed", "true");
+    viewer = await openViewer(page, dialog, 2);
     await expect(gallery).toHaveAttribute("data-zoom", "1.00");
+    await viewer.getByRole("button", { name: "Cerrar visor" }).click(); await expect(viewer).toHaveCount(0);
     await dialog.getByRole("button", { name: "Cerrar ficha" }).click(); await expect(dialog).toHaveCount(0);
     await settled(page); expect(await leaf.boundingBox()).toEqual(before);
     expect(await leaf.evaluate(el => el.outerHTML)).toEqual(beforeHTML);
@@ -623,24 +642,33 @@ test.describe("P17 leaf in the approved portrait viewer", () => {
         await verticalTouchSwipe(page, context, dialog, false);
       }
       await expect.poll(scrollTop).toBeLessThanOrEqual(1);
-      const stage = dialog.locator(".product-image-viewport"), image = stage.getByRole("img");
+      // Approved mobile gallery: the photo opens the viewer, which owns zoom and pan.
+      const viewer = await openViewer(page, dialog);
+      const stage = viewer.locator(".product-lightbox__stage"), image = stage.locator(".product-lightbox__slide.is-current img");
       await expect(stage).toHaveAttribute("data-zoom", "1.00");
-      await stage.tap(); await expect(stage).toHaveAttribute("data-zoom", "2.00");
-      for (let step = 0; step < 4; step++) await dialog.getByRole("button", { name: "Acercar imagen" }).tap();
+      await doubleTap(page, stage); await expect(stage).toHaveAttribute("data-zoom", "2.00");
+      for (let step = 0; step < 4; step++) await viewer.getByRole("button", { name: "Acercar imagen" }).tap();
       await expect(stage).toHaveAttribute("data-zoom", "4.00");
       const transform = await image.evaluate(el => getComputedStyle(el).transform);
       await swipe(page, context, stage, -35, 45);
       await expect.poll(() => image.evaluate(el => getComputedStyle(el).transform)).not.toBe(transform);
       expect(await scrollTop()).toBeLessThanOrEqual(1);
-      // Leave zoom active: only gestures begun inside the stage belong to pan.
+      // With zoom active, a vertical drag in the viewer pans the photo; the sheet underneath does not scroll.
+      const panned = await image.evaluate(el => getComputedStyle(el).transform);
+      await swipe(page, context, stage, 0, -120);
+      await expect.poll(() => image.evaluate(el => getComputedStyle(el).transform)).not.toBe(panned);
+      expect(await scrollTop()).toBeLessThanOrEqual(1);
+      await expect(stage).toHaveAttribute("data-zoom", "4.00");
+      await viewer.getByRole("button", { name: "Restablecer zoom" }).click();
+      await expect(stage).toHaveAttribute("data-zoom", "1.00");
+      await viewer.getByRole("button", { name: "Cerrar visor" }).click(); await expect(viewer).toHaveCount(0);
+      // Back on the sheet, native touch scroll still works after the viewer.
       await verticalTouchSwipe(page, context, dialog, true);
       await expect.poll(scrollTop).toBeGreaterThan(30);
-      await expect(stage).toHaveAttribute("data-zoom", "4.00");
       for (let attempt = 0; attempt < 5 && await scrollTop() > 1; attempt++) await verticalTouchSwipe(page, context, dialog, false);
       await expect.poll(scrollTop).toBeLessThanOrEqual(1);
-      await dialog.getByRole("button", { name: "Restablecer zoom" }).tap();
       await dialog.getByRole("button", { name: "Ver imagen 2" }).tap();
-      await expect(stage).toHaveAttribute("data-zoom", "1.00");
+      await expect(dialog.getByRole("button", { name: "Ampliar Raptor+, imagen 2 de 4", exact: true })).toBeVisible();
       await expect(dialog.getByRole("button", { name: "Ver imagen 2" })).toHaveAttribute("aria-pressed", "true");
       await expect(dialog.getByRole("button", { name: /Ver imagen/ })).toHaveCount(4);
       await dialog.getByRole("button", { name: "Cerrar ficha" }).tap(); await settled(page);
@@ -720,21 +748,28 @@ test.describe("P17 leaf in the approved portrait viewer", () => {
     await page.screenshot({ path: "tmp/p17-visual-polish/p17-with-button.png", animations: "disabled" });
     const dialog = await openProduct(page);
     await originalDialogFingerprint(dialog);
+    // Approved photo-first sheet: the photo owns an edge-to-edge square (white photo ground);
+    // the dark image area and zoom controls are the full-screen viewer's.
     const viewport = dialog.locator(".product-image-viewport");
     expect(await viewport.evaluate(el => ({ background: getComputedStyle(el).backgroundColor, radius: getComputedStyle(el).borderRadius, shadow: getComputedStyle(el).boxShadow })))
-      .toEqual({ background: "rgba(0, 0, 0, 0)", radius: "0px", shadow: "none" });
-    const image = viewport.getByRole("img");
-    expect(await image.evaluate(el => getComputedStyle(el).objectFit)).toBe("contain");
-    await expect(viewport).toHaveAttribute("data-zoom", "1.00");
+      .toEqual({ background: "rgb(255, 255, 255)", radius: "0px", shadow: "none" });
+    const sheetImage = viewport.getByRole("img");
+    expect(await sheetImage.evaluate(el => getComputedStyle(el).objectFit)).toBe("contain");
     const box = (await viewport.boundingBox())!, thumbs = (await dialog.locator(".gallery-thumbs").boundingBox())!;
     const legacyHeight = Math.min(780 * .47, 390) - thumbs.height - 24;
     expect(Math.min(box.width, box.height)).toBeGreaterThan(legacyHeight * 1.2);
     await expect(dialog.getByRole("button", { name: /Ver imagen/ })).toHaveCount(4);
-    await expect(dialog.getByRole("group", { name: "Controles de zoom" })).toBeInViewport();
     await page.screenshot({ path: "tmp/p17-visual-polish/product-clean.png", animations: "disabled" });
-    await viewport.tap(); await expect(viewport).toHaveAttribute("data-zoom", "2.00");
-    for (let step = 0; step < 4; step++) await dialog.getByRole("button", { name: "Acercar imagen" }).click();
-    await expect(viewport).toHaveAttribute("data-zoom", "4.00");
+    const viewer = await openViewer(page, dialog);
+    const backdrop = await viewer.locator(".product-lightbox__backdrop").evaluate(el => getComputedStyle(el).backgroundColor);
+    expect(Math.max(...(backdrop.match(/\d+/g) ?? []).slice(0, 3).map(Number))).toBeLessThan(16);
+    const stage = viewer.locator(".product-lightbox__stage"), image = stage.locator(".product-lightbox__slide.is-current img");
+    expect(await image.evaluate(el => getComputedStyle(el).objectFit)).toBe("contain");
+    await expect(stage).toHaveAttribute("data-zoom", "1.00");
+    await expect(viewer.getByRole("group", { name: "Controles de zoom" })).toBeInViewport();
+    await doubleTap(page, stage); await expect(stage).toHaveAttribute("data-zoom", "2.00");
+    for (let step = 0; step < 4; step++) await viewer.getByRole("button", { name: "Acercar imagen" }).click();
+    await expect(stage).toHaveAttribute("data-zoom", "4.00");
     await expect.poll(() => image.evaluate(el => (el as HTMLImageElement).complete && (el as HTMLImageElement).naturalWidth > 0)).toBe(true);
     await page.screenshot({ path: "tmp/p17-visual-polish/product-zoom-4x.png", animations: "disabled" });
     for (const name of ["p17-with-button", "product-clean", "product-zoom-4x"]) await testInfo.attach(name, { path: `tmp/p17-visual-polish/${name}.png`, contentType: "image/png" });
