@@ -40,6 +40,14 @@ const SPARK = 3;
 const DUST = 4;
 const SNOW = 5;
 const KIND_SHARE = [0.14, 0.16, 0.26, 0.16, 0.1, 0.18];
+/**
+ * Effect quality only, never the story, timing, trajectory or logo. A device that reports at most 2 cores or 2 GB, or
+ * asks to save data, renders the canvases at no more than LEAN_DPR and allocates half the particles. Any other device is
+ * measured on the film's own frames before the rupture: if its median frame takes longer than SLOW_FRAME_MS, the
+ * rupture's shatter, sparks and dust (none on screen yet) are drawn at half density.
+ */
+const LEAN_DPR = 1.5;
+const SLOW_FRAME_MS = 34;
 
 type Ctx = CanvasRenderingContext2D;
 type Shard = { sprite: HTMLCanvasElement; left: number; top: number; px: number; py: number; dx: number; dy: number; dist: number; spin: number; grow: number; delay: number; life: number };
@@ -60,15 +68,23 @@ const clamp01 = (value: number) => (value < 0 ? 0 : value > 1 ? 1 : value);
 const span = (t: number, from: number, to: number) => clamp01((t - from) / (to - from));
 const easeOut = (p: number) => 1 - (1 - p) * (1 - p) * (1 - p);
 
+/**
+ * `phase` gives, in seconds, where the film takes over the first beat already on screen (the arrival's CSS star); it is
+ * read once the frames are built, right before the first frame, and capped at the end of the appearance beat.
+ */
 export function playChristmasCinematic(
   stage: HTMLElement,
   officialLogo: HTMLImageElement,
   tagline: HTMLImageElement,
   onComplete: () => void,
+  phase: () => number = () => 0,
 ): () => void {
   const doc = stage.ownerDocument;
   const view = doc.defaultView ?? window;
   const rand = random(2027);
+  const built = view.performance.now();
+  const device = view.navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } };
+  const constrained = (device.hardwareConcurrency || 8) <= 2 || (device.deviceMemory || 8) <= 2 || device.connection?.saveData === true;
 
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, parent: HTMLElement) => {
     const node = doc.createElement(tag);
@@ -126,7 +142,7 @@ export function playChristmasCinematic(
   glint.style.setProperty("mask-image", logoMask);
 
   // ---------------------------------------------------------------- layout
-  const dpr = Math.min(2, view.devicePixelRatio || 1);
+  const dpr = Math.min(constrained ? LEAN_DPR : 2, view.devicePixelRatio || 1);
   let vw = 1;
   let vh = 1;
   let starW = 1;
@@ -611,7 +627,7 @@ export function playChristmasCinematic(
   broken.width = 0;
 
   // ---------------------------------------------------------------- particles (bounded, preallocated)
-  const total = compact ? 70 : 140;
+  const total = (compact ? 70 : 140) / (constrained ? 2 : 1);
   const particles = new Float32Array(total * PARTICLE_FIELDS);
   const kindEnd = [0, 0, 0, 0, 0, 0];
   {
@@ -746,7 +762,8 @@ export function playChristmasCinematic(
         start = end;
         continue;
       }
-      for (let i = start; i < end; i += 1) {
+      const step = lean && kind >= SHATTER ? 2 : 1;
+      for (let i = start; i < end; i += step) {
         const o = i * PARTICLE_FIELDS;
         const age = t - particles[o + 1];
         const life = particles[o + 2];
@@ -799,19 +816,50 @@ export function playChristmasCinematic(
     drawFx(t);
   };
 
+  const beatAt = (t: number) => (t < ACTIVATION ? "appearance" : t < BREAK ? "activation" : t < RESOLVE ? "breakthrough" : "resolve");
+  // Frames are built: take over the first beat at its shared phase, so nothing already shown plays again.
+  const from = Math.min(ACTIVATION, Math.max(0, phase()));
+  let beat = beatAt(from);
+  root.dataset.christmasBeat = beat;
+  root.dataset.christmasStart = from.toFixed(3);
+  // Frame probe: intervals between film frames until just before the rupture decide its particle density.
+  let lean = constrained;
+  let probe: number[] | null = lean ? null : [];
+  let probedAt = 0;
+  const leanParticles = () => total - [SHATTER, SPARK, DUST].reduce((skipped, kind) => skipped + Math.floor((kindEnd[kind] - kindEnd[kind - 1]) / 2), 0);
+  root.dataset.christmasQuality = lean ? "lean" : "full";
+  root.dataset.christmasParticles = String(total);
+  try {
+    view.performance.measure("starvie:frozen-star-build", { start: built, end: view.performance.now() });
+  } catch {
+    // A User Timing entry for profiling only; older engines without measure options simply skip it.
+  }
   stage.appendChild(root);
 
   // ---------------------------------------------------------------- timeline
   let disposed = false;
-  let beat = "appearance";
 
   const tl = gsap.timeline({
     paused: true,
     defaults: { immediateRender: false },
     onUpdate: () => {
       const t = tl.time();
+      if (probe) {
+        const now = view.performance.now();
+        if (probedAt) probe.push(now - probedAt);
+        probedAt = now;
+        if (t >= BREAK - 0.05) {
+          probe.sort((a, b) => a - b);
+          lean = probe.length > 0 && probe[probe.length >> 1] > SLOW_FRAME_MS;
+          probe = null;
+          if (lean) {
+            root.dataset.christmasQuality = "lean";
+            root.dataset.christmasParticles = String(leanParticles());
+          }
+        }
+      }
       render(t);
-      const next = t < ACTIVATION ? "appearance" : t < BREAK ? "activation" : t < RESOLVE ? "breakthrough" : "resolve";
+      const next = beatAt(t);
       if (next !== beat) {
         beat = next;
         root.dataset.christmasBeat = next;
@@ -885,11 +933,12 @@ export function playChristmasCinematic(
     tl.play();
   }
 
-  render(0);
+  render(from);
   view.addEventListener("resize", onResize);
-  // Building the sprites took real time since the loader's tick; re-sync GSAP's clock so the film starts at 0.
+  // Building the sprites took real time since the loader's tick; re-sync GSAP's clock so the film starts at `from`.
   gsap.ticker.tick();
-  tl.play(0);
+  probedAt = view.performance.now();
+  tl.play(from);
 
   return () => {
     if (disposed) return;

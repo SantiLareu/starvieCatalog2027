@@ -9,6 +9,122 @@
     <link rel="preload" as="image" href="/catalog/pages/page-01.webp" fetchpriority="high" />
     <meta name="starvie-christmas-mode" content="auto" />
     <meta name="starvie-christmas-intro" content="" />
+    <!-- Christmas arrival: critical and inline, so its first frame (Frozen Star's CSS first beat) needs no external stylesheet, image or script. -->
+    <style>
+      .christmas-arrival {
+        position: fixed;
+        display: grid;
+        place-items: center;
+        inset: 0;
+        z-index: 250;
+        isolation: isolate;
+        overflow: hidden;
+        background: radial-gradient(ellipse at center, #280b10 0, #120a0d 26%, #060709 68%);
+        pointer-events: none;
+        user-select: none;
+        --arrival-duration: 1700ms;
+        animation: christmas-arrive var(--arrival-duration) linear var(--arrival-offset, 0ms) both;
+      }
+      .christmas-arrival__stage { position: absolute; inset: 0; display: grid; place-items: center; }
+      /* Optional local clip: invisible until it is actually playing; the logo then waits for the last beat. */
+      .christmas-arrival__clip { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
+      .christmas-arrival[data-arrival-media="playing"] .christmas-arrival__clip { opacity: 1; }
+      .christmas-arrival[data-arrival-media="playing"] .christmas-arrival__crest {
+        animation: christmas-last-beat var(--arrival-duration) linear var(--arrival-beat-offset, 0ms) both;
+      }
+      @keyframes christmas-last-beat { 0%, 66% { opacity: 0; transform: scale(.94); } 80%, 100% { opacity: 1; transform: none; } }
+      /* GSAP cinematic: never the logo crest, whatever its state. While pending, Frozen Star's first beat plays in CSS on
+         the film's own backdrop and the frozen star holds (it may wait for a slow first load); once the film plays, the
+         shell is clear and still and the CSS beat and its snow cross-fade onto the film; a fallback fades the scene out. */
+      .christmas-arrival[data-arrival-cinema] {
+        background: radial-gradient(ellipse at center, transparent 50%, #000000b8 100%),
+          radial-gradient(ellipse 34% 26% at 28% 38%, #8fb3d61c, transparent 70%),
+          radial-gradient(ellipse 30% 24% at 74% 64%, #c8d8ea14, transparent 70%),
+          radial-gradient(ellipse 22% 18% at 60% 22%, #9fb7d010, transparent 70%),
+          radial-gradient(ellipse at 50% 48%, #1a0b10 0, #0d090c 34%, #040405 74%);
+      }
+      .christmas-arrival[data-arrival-cinema] .christmas-arrival__crest { visibility: hidden; }
+      .christmas-arrival[data-arrival-cinema="pending"] { animation: none; }
+      .christmas-arrival[data-arrival-cinema="playing"] { background: transparent; animation: none; }
+      .christmas-arrival[data-arrival-cinema] .christmas-snow { z-index: 1; }
+      .christmas-arrival[data-arrival-cinema="playing"] .christmas-snow,
+      .christmas-arrival[data-arrival-cinema="playing"] .christmas-arrival__frozen { animation: christmas-handoff .28s ease-out both; }
+      @keyframes christmas-handoff { to { opacity: 0; visibility: hidden; } }
+      /* Frozen Star's appearance beat (0-0.85 s), drawn without GSAP or images on the film's own geometry: the official
+         star silhouette in ice, its cold halo and the camera's slow push, ending exactly where the film's first beat ends. */
+      .christmas-arrival__frozen { display: none; }
+      .christmas-arrival[data-arrival-cinema] .christmas-arrival__frozen { display: block; position: absolute; inset: 0; z-index: 1; container-type: size; }
+      .christmas-arrival__camera {
+        --star: min(46vh, 76.268vw, 440px);
+        --h: var(--star);
+        position: absolute;
+        inset: 0;
+        animation: christmas-frozen-camera .85s cubic-bezier(.37, 0, .63, 1) both;
+        animation-timing-function: linear(0, .0095, .0377, .0839, .1469, .2252, .3167, .4192, .5301, .6466, .7658, .8846, 1);
+      }
+      @media (orientation: portrait) { .christmas-arrival__camera { --star: min(40vh, 76.268vw, 440px); } }
+      @supports (width: 1cqw) {
+        .christmas-arrival__camera { --star: min(46cqh, 76.268cqw, 440px); }
+        @container (orientation: portrait) { .christmas-arrival__camera { --star: min(40cqh, 76.268cqw, 440px); } }
+      }
+      @supports (width: round(1.5px, 1px)) { .christmas-arrival__camera { --h: round(var(--star), 1px); } }
+      .christmas-arrival__star {
+        position: absolute;
+        left: calc(50% - var(--h) * .4102);
+        top: calc(48% - var(--h) * .5036);
+        width: calc(var(--h) * .81292);
+        height: var(--h);
+        overflow: visible;
+        transform-origin: 50.46% 50.36%;
+        filter: drop-shadow(0 0 calc(var(--h) * .0533) #c4e4ffd9) drop-shadow(0 0 calc(var(--h) * .1467) #78aadc73);
+        animation: christmas-frozen-star .85s cubic-bezier(.215, .61, .355, 1) both;
+        animation-timing-function: linear(0, .2297, .4213, .5781, .7037, .8015, .875, .9277, .963, .9844, .9954, .9994, 1);
+      }
+      .christmas-arrival__halo {
+        position: absolute;
+        left: 50%;
+        top: 48%;
+        width: calc(var(--h) * 1.9);
+        height: calc(var(--h) * 1.9);
+        translate: -50% -50%;
+        border-radius: 50%;
+        background: radial-gradient(circle, #cfe6ff47 0, #7fa6cf1f 34%, transparent 66%);
+        animation: christmas-frozen-halo .765s cubic-bezier(.39, .575, .565, 1) 40ms both;
+        animation-timing-function: linear(0, .1305, .2588, .3827, .5, .6088, .7071, .7934, .866, .9239, .9659, .9914, 1);
+      }
+      @keyframes christmas-frozen-camera { to { transform: translateX(-.3991%) scale(1.04656); } }
+      @keyframes christmas-frozen-star { from { opacity: 0; transform: translateY(4%) rotate(-7deg) scale(.82); } }
+      @keyframes christmas-frozen-halo { from { opacity: 0; transform: scale(.7); } to { opacity: .85; } }
+      /* The only interactive part of the splash. */
+      .christmas-arrival__skip {
+        position: absolute;
+        z-index: 3;
+        top: max(18px, env(safe-area-inset-top));
+        right: max(18px, env(safe-area-inset-right));
+        min-width: 44px;
+        min-height: 44px;
+        padding: 0 20px;
+        border: 1px solid #ffffff4d;
+        border-radius: 999px;
+        background: #0a0a0bb8;
+        color: #f7f3ea;
+        font: 600 12px/1 system-ui, sans-serif;
+        letter-spacing: .16em;
+        text-transform: uppercase;
+        cursor: pointer;
+        pointer-events: auto;
+        -webkit-backdrop-filter: blur(6px);
+        backdrop-filter: blur(6px);
+      }
+      .christmas-arrival__skip:hover { border-color: #e8b957; }
+      .christmas-arrival__skip:focus-visible { outline: 2px solid #e8b957; outline-offset: 3px; }
+      .christmas-arrival__crest { width: min(72vw, 510px); height: min(52vw, 360px); position: relative; display: grid; place-items: center; }
+      .christmas-arrival__crest img { width: 79%; height: auto; z-index: 2; filter: drop-shadow(0 0 13px #f2cad238); }
+      @keyframes christmas-arrive { 0%, 64% { opacity: 1; } 100% { opacity: 0; visibility: hidden; } }
+      @media (prefers-reduced-motion: reduce) {
+        .christmas-arrival { display: none; }
+      }
+    </style>
     <link rel="stylesheet" href="/src/components/christmas/arrival.css" />
     <title>StarVie 2027</title>
   </head>
@@ -17,9 +133,23 @@
       <div class="christmas-arrival">
         <div class="christmas-arrival__stage" aria-hidden="true">
           <div class="christmas-snow"><span></span><span></span><span></span></div>
+          <div class="christmas-arrival__frozen">
+            <div class="christmas-arrival__camera">
+              <span class="christmas-arrival__halo"></span>
+              <svg class="christmas-arrival__star" viewBox="0 0 365 449" preserveAspectRatio="none" focusable="false">
+                <defs>
+                  <path id="christmas-arrival-star-shape" d="M255.3 2.5L255.5 3.5L244.2 65.5L239.3 95.5L237.3 122.5L237.5 136.5L239.3 155.5L242.2 169.5L247.2 184.5L254.2 198.5L261.5 209.2L271.5 220.5L282.5 229.8L294.5 237.8L305.5 243.6L362.7 269.5L360.5 269.9L315.5 265.3L295.5 263.9L282.5 264L269.5 265.2L255.5 268.1L247.5 270.4L237.5 274.3L225.5 280.2L214.5 287.2L205.5 294.2L197.5 301.4L190.5 308.6L177.2 324.5L170.2 334.5L161.3 348.5L151.4 366.5L139.3 390.5L112.5 446.4L111.9 445.5L112.1 443.5L121.8 389.5L126.9 357.5L129 337.5L129.6 319.5L128.7 303.5L126.8 289.5L121.8 270.5L117.8 260.5L109.8 246.5L104.8 239.5L97.8 231.5L88.5 223.1L77.5 215.3L66.5 209.2L52.5 203.4L29.5 195.2L2.5 186.5L5.5 186L74.5 189.8L83.5 189.7L95.5 188.7L111.5 185.7L126.5 180.9L141.5 173.9L154.5 165.6L165.5 156.7L176.8 145.5L191.8 126.5L201.6 111.5L210.8 95.5L218.8 79.5L254.4 3.5Z" />
+                  <linearGradient id="christmas-arrival-ice" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="365" y2="449"><stop offset="0" stop-color="#f2f9ff" /><stop offset=".45" stop-color="#b8d3e8" /><stop offset="1" stop-color="#6f8daa" /></linearGradient>
+                  <radialGradient id="christmas-arrival-ice-depth" gradientUnits="userSpaceOnUse" cx="184.2" cy="226.1" r="152.7"><stop offset="0" stop-color="#36587c" stop-opacity=".42" /><stop offset="1" stop-color="#36587c" stop-opacity="0" /></radialGradient>
+                  <radialGradient id="christmas-arrival-ice-light" gradientUnits="userSpaceOnUse" cx="153.3" cy="134.7" r="255.5"><stop offset="0" stop-color="#fff" stop-opacity=".4" /><stop offset="1" stop-color="#fff" stop-opacity="0" /></radialGradient>
+                </defs>
+                <use href="#christmas-arrival-star-shape" fill="url(#christmas-arrival-ice)" />
+                <use href="#christmas-arrival-star-shape" fill="url(#christmas-arrival-ice-depth)" />
+                <use href="#christmas-arrival-star-shape" fill="url(#christmas-arrival-ice-light)" stroke="#fff" stroke-opacity=".6" stroke-width="2.5" stroke-linejoin="round" />
+              </svg>
+            </div>
+          </div>
           <div class="christmas-arrival__crest">
-            <span class="christmas-arrival__ring"></span>
-            <span class="christmas-arrival__sparks"></span>
             <img src="/src/assets/desktop/starvie-wall-logo.webp" alt="StarVie" width="2000" height="449" />
           </div>
         </div>
@@ -51,10 +181,18 @@
         if (motion.matches) return;
         // Subtract elapsed document time, and do not replay a cancelled splash.
         const elapsed = Math.floor(performance.now());
+        // Shell clock: the optional clip's whole splash, and the latest end of a dark shell whose film failed early.
         const duration = 1700;
-        // Latest document time at which the GSAP cinematic may still start; past it, the logo arrival stays.
-        const cinemaReadyBy = 1000;
-        if (elapsed >= duration) return;
+        // Latest document time at which Frozen Star may still start. A cold first visit downloads the app bundle,
+        // GSAP and the film before it can play, so this outlasts an ordinary slow load; past it the dark shell fades
+        // onto the catalogue. The intro never depends on the cache: whenever the mode is on, it is Frozen Star or nothing.
+        const cinemaReadyBy = 6000;
+        // Optional same-origin, muted intro clip; empty meta means no element and no request.
+        const source = document.querySelector('meta[name="starvie-christmas-intro"]').content.trim();
+        let url = null;
+        try { url = source && new URL(source, location.href); } catch { url = null; }
+        const clipFirst = Boolean(url && url.origin === location.origin);
+        if (elapsed >= (clipFirst ? duration : cinemaReadyBy)) return;
         const arrival = document.getElementById("christmas-arrival-template").content.firstElementChild.cloneNode(true);
         const stage = arrival.querySelector(".christmas-arrival__stage");
         arrival.style.setProperty("--arrival-duration", `${duration}ms`);
@@ -78,20 +216,17 @@
         };
         const onMotion = (event) => { if (event.matches) finish(); };
         const onKey = (event) => { if (event.key === "Escape") finish(); };
-        let deadline = setTimeout(finish, duration - elapsed);
-        // The logo animation ends the arrival, unless the cinematic replaced it (its removal cancels that animation).
+        let deadline = 0;
+        // The shell animation ends the arrival, unless the cinematic replaced it (its removal cancels that animation).
         const onLogoEnd = (event) => { if (event.target === arrival && arrival.dataset.arrivalCinema !== "playing") finish(); };
         arrival.addEventListener("animationend", onLogoEnd);
         arrival.addEventListener("animationcancel", onLogoEnd);
         arrival.querySelector(".christmas-arrival__skip").addEventListener("click", finish);
         motion.addEventListener("change", onMotion);
         document.addEventListener("keydown", onKey);
-        // Optional same-origin, muted intro clip; empty meta means no element and no request.
-        // It is shown only once playing; the logo keeps the last beat, or the whole splash on failure.
-        const source = document.querySelector('meta[name="starvie-christmas-intro"]').content.trim();
-        let url = null;
-        try { url = source && new URL(source, location.href); } catch { url = null; }
-        if (url && url.origin === location.origin) {
+        if (clipFirst) {
+          // The clip is shown only once playing; the logo keeps the last beat, or the whole splash on failure.
+          deadline = setTimeout(finish, duration - elapsed);
           clip = Object.assign(document.createElement("video"), { className: "christmas-arrival__clip", muted: true, defaultMuted: true, playsInline: true, preload: "auto", disablePictureInPicture: true });
           const fail = () => {
             if (done || !clip.isConnected) return;
@@ -107,15 +242,35 @@
           clip.src = url.href;
           stage.prepend(clip);
           clip.play().catch(fail);
-        } else if (elapsed < cinemaReadyBy) {
-          // GSAP cinematic, loaded by christmasCinematicLoader.ts: no logo while pending; its assets decode first.
-          // A failed asset or module, or no start by cinemaReadyBy, keeps the logo arrival with its 1.7 s deadline.
+        } else {
+          // GSAP cinematic, loaded by christmasCinematicLoader.ts; its assets decode first. Meanwhile its first beat plays
+          // in CSS from this first frame (no GSAP, image or external stylesheet) and the frozen star holds at its end.
+          // A failed asset or module, or no start by cinemaReadyBy, fades that scene onto the catalogue: never a
+          // logo or ring, never a late film. Early failures keep the 1.7 s shell clock; later ones fade at once.
           arrival.dataset.arrivalCinema = "pending";
+          arrival.dataset.arrivalScene = "frozen";
+          const camera = arrival.querySelector(".christmas-arrival__camera");
+          const sceneStart = performance.now();
+          // Length of the film's appearance beat, which the CSS scene plays; the frozen star then holds.
+          const appearance = 850;
+          // One scene clock for both: the film takes over at the CSS beat's own phase (never ahead of what was shown,
+          // capped at the hold), and the CSS beat is aligned to that instant for its short cross-fade onto the film.
+          const phase = () => {
+            let at = Math.min(appearance, Math.max(0, performance.now() - sceneStart));
+            const beats = camera.getAnimations ? camera.getAnimations({ subtree: true }) : [];
+            for (const beat of beats) if (beat.playState !== "finished" && typeof beat.currentTime === "number") at = Math.min(at, beat.currentTime);
+            for (const beat of beats) beat.currentTime = at;
+            return at;
+          };
           const fallback = () => {
             if (done || arrival.dataset.arrivalCinema !== "pending") return;
             clearTimeout(decision);
             delete window.__starvieChristmasCinema;
+            // The shell holds until 64 % of its clock, then fades; a late fallback starts right at that fade.
+            const from = Math.min(performance.now(), duration * 0.64);
+            arrival.style.setProperty("--arrival-offset", `-${Math.floor(from)}ms`);
             arrival.dataset.arrivalCinema = "fallback";
+            deadline = setTimeout(finish, duration - from);
           };
           const assets = [...document.importNode(document.getElementById("christmas-cinema-template").content, true).children];
           for (const asset of assets) asset.addEventListener("error", fallback, { once: true });
@@ -127,16 +282,18 @@
             start(play, length) {
               if (done || arrival.dataset.arrivalCinema !== "pending") return false;
               // Same document clock as `elapsed`: a stalled main thread can run this before the overdue
-              // decision timer, so an overdue start falls back now and keeps the 1.7 s deadline untouched.
+              // decision timer, so an overdue start falls back now instead of playing late.
               if (performance.now() >= cinemaReadyBy) { fallback(); return false; }
               clearTimeout(decision);
               clearTimeout(deadline);
               delete window.__starvieChristmasCinema;
               arrival.dataset.arrivalCinema = "playing";
-              try { stopCinema = play(finish); } catch { finish(); return true; }
+              // The film asks for the shared phase once its frames are built, right before its first frame.
+              let from = 0;
+              try { stopCinema = play(finish, () => (from = phase()) / 1000); } catch { finish(); return true; }
               // The film ends itself on its timeline's completion. This watchdog only guards a stalled film: it is armed
-              // once play() has built its frames and started the timeline, and outlasts the film's own length by 600 ms.
-              deadline = setTimeout(finish, length + 600);
+              // once play() has built its frames and started the timeline, and outlasts what is left of it by 600 ms.
+              deadline = setTimeout(finish, length - from + 600);
               return true;
             },
             fail: fallback,

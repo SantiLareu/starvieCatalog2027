@@ -107,6 +107,72 @@ test("crossing the New Year cutoff never reloads or switches an open document; t
   expect(await christmasState(page)).toEqual(OFF);
 });
 
+/** The Frozen Star module (dev source or hashed build chunk). */
+const isCinemaModule = (url: URL) => /\/christmasCinematic(?:-[\w-]+)?\.(?:ts|js)$/.test(url.pathname);
+
+/** Which intro the visitor got: the arrival's states, whether the film mounted and whether the legacy logo or ring ever painted. */
+function watchIntro(page: Page) {
+  return page.addInitScript(() => {
+    const log = { states: [] as string[], film: false, legacy: false };
+    (window as unknown as { __intro: typeof log }).__intro = log;
+    const look = () => {
+      for (const node of document.querySelectorAll(".christmas-arrival__crest, .christmas-arrival__ring, .christmas-arrival__sparks")) {
+        if (getComputedStyle(node).visibility === "visible" && node.getBoundingClientRect().width > 0) log.legacy = true;
+      }
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+    new MutationObserver(records => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          const element = node as HTMLElement;
+          if (element.classList?.contains("christmas-arrival")) log.states.push(element.dataset.arrivalCinema ?? "none");
+          if (element.classList?.contains("xc-root")) log.film = true;
+        }
+        if (record.attributeName === "data-arrival-cinema") log.states.push((record.target as HTMLElement).dataset.arrivalCinema ?? "none");
+      }
+    }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-arrival-cinema"] });
+  });
+}
+const introLog = (page: Page) => page.evaluate(() => (window as unknown as { __intro: { states: string[]; film: boolean; legacy: boolean } }).__intro);
+
+// Each Playwright test runs in a fresh browser context: a first visit with no cache, cookies or storage.
+const FIRST_VISITS: [string, Date, string, boolean][] = [
+  ["the first instant of December 2026", DECEMBER_START, "/", true],
+  ["the last instant of 31 December 2026", LAST_DECEMBER_INSTANT, "/", true],
+  ["local midnight of 1 January 2027", NEW_YEAR, "/", false],
+  ["?christmas=1 after the New Year cutoff", NEW_YEAR, "/?christmas=1", true],
+  ["?christmas=0 in December", MID_DECEMBER, "/?christmas=0", false],
+];
+for (const [moment, time, path, on] of FIRST_VISITS) {
+  test(`a slow first visit at ${moment} gets ${on ? "Frozen Star" : "no intro"}, on the same condition as the catalogue`, async ({ page }) => {
+    await page.clock.setFixedTime(time);
+    await watchIntro(page);
+    const cinema: string[] = [];
+    page.on("request", request => { if (isCinemaModule(new URL(request.url()))) cinema.push(request.url()); });
+    // A slow cold load: the film's module answers only after 1.8 s of document time (past the old 1 s decision).
+    let release!: () => void;
+    const released = new Promise<void>(resolve => { release = resolve; });
+    await page.route(isCinemaModule, route => released.then(() => route.continue()));
+    await page.goto(path, { waitUntil: "commit" });
+    await page.waitForFunction(() => performance.now() >= 1800, null, { polling: "raf" });
+    // While the film still loads, the visitor already sees the CSS frozen star (and only when the mode is on).
+    if (on) await expect(page.locator(".christmas-arrival[data-arrival-scene=frozen] .christmas-arrival__star"), moment).toBeVisible();
+    else await expect(page.locator(".christmas-arrival__star"), moment).toHaveCount(0);
+    release();
+    if (on) {
+      await expect(page.locator(".xc-root")).toBeAttached();
+      // The film is not timed here (the fixed clock freezes GSAP); Esc ends it as a visitor would.
+      await page.keyboard.press("Escape");
+      await expect(page.locator(".christmas-arrival")).toHaveCount(0);
+    }
+    expect(await christmasState(page), moment).toEqual(on ? ON : OFF);
+    await expect(page.locator(".christmas-arrival")).toHaveCount(0);
+    expect(await introLog(page), moment).toEqual(on ? { states: ["pending", "playing"], film: true, legacy: false } : { states: [], film: false, legacy: false });
+    if (!on) expect(cinema, moment).toEqual([]);
+  });
+}
+
 test("an automatic December load keeps the skippable intro and native navigation", async ({ page }) => {
   await page.clock.setFixedTime(MID_DECEMBER);
   const app = page.locator(".catalog-app");
